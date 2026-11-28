@@ -5,11 +5,12 @@
  * selection, focus and drag state come in as props and every interaction
  * is emitted back to the owner.
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Paperclip, Star, Trash2 } from '@lucide/vue';
 
 import archiveIcon from '../assets/icons/tb-folder-archive.svg?raw';
 import type { JmapViewSort } from '../constants/states';
+import { SWIPE_ACTION_WIDTH, useMessageRowSwipe, type MessageSwipeAction, type MessageSwipeOptions } from '../composables/useMessageRowSwipe';
 import { useSenderAvatars } from '../composables/useSenderAvatars';
 import { baseThreadSubject } from '../utils/mail-threads';
 import {
@@ -22,6 +23,7 @@ import {
 } from '../utils/message-row-presentation';
 import { resolveMessageTags, type MessageTagDefinition, type ResolvedTag } from '../utils/message-tags';
 import { isScheduledMessage } from '../utils/scheduled-message';
+import MessageRowSwipeActions from './MessageRowSwipeActions.vue';
 import MessageTagStack from './MessageTagStack.vue';
 
 const props = withDefaults(defineProps<{
@@ -60,6 +62,7 @@ const props = withDefaults(defineProps<{
   deleteAction?: boolean;
   /** Set while a row mutation is being saved locally. */
   actionsDisabled?: boolean;
+  swipeActions?: MessageSwipeOptions;
   /** False where rows cannot be dragged to a folder (a tag view). */
   draggable?: boolean;
   /** True while this row's tag menu is open, for the Tag button's aria-expanded. */
@@ -101,6 +104,7 @@ const emit = defineEmits<{
   (e: 'archive'): void;
   (e: 'delete'): void;
   (e: 'toggle-stack'): void;
+  (e: 'swipe-action', action: MessageSwipeAction, trigger: HTMLButtonElement | null): void;
 }>();
 
 const { senderAvatar, onAvatarError } = useSenderAvatars();
@@ -126,6 +130,33 @@ const rowKind = computed(() => props.conversationCount && props.conversationCoun
 const hasStack = computed(() => inFlow.value && props.stackExpanded !== undefined && rowKind.value === 'conversation');
 const readingStack = computed(() => hasStack.value && props.expanded);
 const expandedStack = computed(() => hasStack.value && (props.stackExpanded || readingStack.value));
+const swipe = useMessageRowSwipe();
+const rowId = computed(() => `${props.domIdPrefix}${encodeURIComponent(props.message.id)}`);
+const swipeWidth = computed(() => (props.swipeActions?.reveal.length ?? 0) * SWIPE_ACTION_WIDTH);
+const swipeKey = computed(() => swipe && swipeWidth.value && !props.actionsDisabled && !props.dragging
+  && !props.expanded && !expandedStack.value && !props.tagMenuOpen ? rowId.value : undefined);
+const swiping = computed(() => swipeKey.value !== undefined && swipe?.activeKey.value === swipeKey.value);
+const swipeListeners = computed(() => swipe && swipeKey.value ? {
+  ...swipe.handlers,
+  pointerdown: (event: PointerEvent) => {
+    const full = props.swipeActions?.full;
+    swipe.pointerdown(event, swipeWidth.value, full ? () => runSwipeAction(full) : undefined);
+  },
+} : {});
+watch([swipeKey, swipeWidth, () => props.swipeActions?.full], (_, [previous]) => closeRowSwipe(previous));
+onBeforeUnmount(() => closeRowSwipe(rowId.value));
+
+function closeRowSwipe(key: string | undefined) {
+  if (key !== undefined && swipe?.activeKey.value === key) swipe.close();
+}
+
+function runSwipeAction(action: MessageSwipeAction) {
+  if (!swipeKey.value) return;
+  const railFocused = document.activeElement?.hasAttribute('data-message-row-swipe-action');
+  swipe?.close();
+  if (railFocused) openButton.value?.focus({ preventScroll: true });
+  emit('swipe-action', action, openButton.value);
+}
 const subject = computed(() => props.message.subject || '(no subject)');
 const displaySubject = computed(() => expandedStack.value && props.stackSubject !== undefined
   ? props.stackSubject || '(no subject)' : subject.value);
@@ -147,7 +178,8 @@ const rowLabel = computed(() => [
 
 <template>
   <li
-    :id="`${domIdPrefix}${encodeURIComponent(message.id)}`"
+    :id="rowId"
+    :data-message-row-swipe="swipeKey"
     :data-index="index"
     :role="inFlow ? undefined : 'row'"
     :aria-rowindex="index === undefined ? undefined : index + 1"
@@ -163,15 +195,19 @@ const rowLabel = computed(() => [
       'is-unselectable': !selectable,
       'msg-list__row--stack': hasStack,
       'msg-list__row--nested': nested,
+      'msg-list__row--swiping': swiping,
+      'msg-list__row--swipe-dragging': swiping && swipe?.dragging.value,
     }"
-    :style="inFlow ? { minHeight: minRowHeight, '--message-stack-height': hasStack ? `${size}px` : undefined } : {
+    :style="[inFlow ? { minHeight: minRowHeight, '--message-stack-height': hasStack ? `${size}px` : undefined } : {
       position: 'absolute',
       top: '0px',
       left: '0px',
       right: '0px',
       transform: `translateY(${start}px)`,
       height: size + 'px',
-    }"
+    }, swiping ? { '--swipe-offset': `${swipe?.offset.value}px` } : undefined]"
+    v-on="swipeListeners"
+    @click.capture="swipe?.onClick($event)"
   >
     <div
       class="msg-list__item"
@@ -315,6 +351,9 @@ const rowLabel = computed(() => [
         <slot name="controls" />
       </div>
     </div>
+    <MessageRowSwipeActions v-if="swiping && swipe && swipeActions"
+      :reveal-actions="swipeActions.reveal" :full-action="swipe.armed.value ? swipeActions.full : undefined"
+      :dragging="swipe.dragging.value" :role="inFlow ? undefined : 'gridcell'" @action="runSwipeAction" />
     <div v-if="hasStack" class="msg-list__stack-edge" :class="{
       'msg-list__stack-edge--expanded': expandedStack,
       'msg-list__stack-edge--deep': (conversationCount ?? 0) > 2,
@@ -389,6 +428,26 @@ const rowLabel = computed(() => [
   padding-block-start: 10px;
 }
 .msg-list__row--nested { margin-inline-start: 14px; border-inline-start: 1px solid var(--border); }
+[data-message-row-swipe] > .msg-list__item {
+  transition: background .06s ease, translate 150ms ease-out;
+}
+[data-message-row-swipe] > .msg-list__item > .msg-list__open { touch-action: pan-y pinch-zoom; }
+.msg-list__row--swiping {
+  position: relative;
+  overflow-x: clip;
+}
+.msg-list__row--swiping.msg-list__row--stack { --swipe-card-inset: 10px; }
+.msg-list__row--swiping > .msg-list__item {
+  z-index: 1;
+  translate: calc(-1 * var(--swipe-offset));
+  background: var(--panel);
+}
+.msg-list__row--swiping.is-focused > .msg-list__item { background: var(--rowActive); }
+.msg-list__row--swiping > .msg-list__item .msg-list__row-controls { visibility: hidden; }
+.msg-list__row--swipe-dragging > .msg-list__item { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-message-row-swipe] > .msg-list__item { transition: none; }
+}
 .msg-list__item.msg-list__item--stack {
   min-height: calc(var(--message-stack-height) - 10px);
   width: auto;
@@ -551,6 +610,8 @@ const rowLabel = computed(() => [
 .msg-list__action--danger:hover:where(:not(:disabled)) { background: var(--error-bg); color: var(--error-fg); }
 .msg-list__action:disabled { opacity: 0.35; cursor: default; }
 @media (max-width: 639px) and (pointer: coarse) {
+  /* Leave both edges available for the browser and the mobile column scroller. */
+  [data-message-row-swipe] > .msg-list__item > .msg-list__open { clip-path: inset(0 24px); }
   .msg-list--card .msg-list__item--stack:not(.msg-list__item--stack-expanded) {
     min-height: var(--message-stack-height);
   }

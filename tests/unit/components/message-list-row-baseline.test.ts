@@ -150,4 +150,39 @@ describe('MessageList row markup baseline', () => {
     );
     wrapper.unmount();
   });
+
+  it('sends regular Inbox swipes through the existing read and archive actions', async () => {
+    const { wrapper, mailStore } = mountList();
+    try {
+      mailStore.folders.push(makeFolder(7, { role: 'archive' }), makeFolder(8, { role: 'trash' }));
+      vi.spyOn(mailStore, 'canMoveToFolder').mockReturnValue(true);
+      const seen = vi.spyOn(mailStore, 'markManySeen').mockResolvedValue(undefined);
+      const archive = vi.spyOn(mailStore, 'archiveMessages').mockResolvedValue({ succeeded: 1, failed: 0, skipped: 0 });
+      await nextTick();
+
+      const row = wrapper.get('#msg-row-2');
+      Object.defineProperty(row.element, 'clientWidth', { value: 340 });
+      const open = row.get('.msg-list__open').element;
+      const swipe = (distance: number) => {
+        for (const [type, clientX] of [['pointerdown', 280], ['pointermove', 280 - distance], ['pointerup', 280 - distance]] as const) {
+          open.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX, clientY: 50,
+          }));
+        }
+      };
+      swipe(85);
+      await nextTick();
+      expect(row.get('.msg-list__swipe-actions').text()).toContain('Delete');
+      await row.get('.msg-list__swipe-actions button[aria-label="Mark as read"]').trigger('click');
+      expect(seen).toHaveBeenCalledExactlyOnceWith([2], true, { sourceFolderId: 1 });
+      expect(archive).not.toHaveBeenCalled();
+
+      swipe(235);
+      await nextTick();
+      expect(archive).toHaveBeenCalledExactlyOnceWith([2], { sourceFolderId: 1, markRead: true });
+      expect(row.find('.msg-list__swipe-actions').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

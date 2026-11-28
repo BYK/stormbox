@@ -8,6 +8,7 @@ import { imapEntry, useImapReader } from '../composables/useImapReader';
 import { useInlineReading } from '../composables/useInlineReading';
 import { useListSelection } from '../composables/useListSelection';
 import { useMailListActions, usesGmailLabels, type MailListAction } from '../composables/useMailListActions';
+import { mailSwipeOptions, provideMessageRowSwipe, type MessageSwipeAction } from '../composables/useMessageRowSwipe';
 import { useMessageTags } from '../composables/useMessageTags';
 import { getRepositoryAsync } from '../composables/useRepository';
 import { provideSenderAvatars } from '../composables/useSenderAvatars';
@@ -82,6 +83,7 @@ const imapActions = useImapOptimisticActions();
 const feedback = useMailActionFeedbackStore();
 const { definitions } = useMessageTags();
 provideSenderAvatars();
+const { close: closeSwipe } = provideMessageRowSwipe();
 const cache = shallowRef<AttentionCache>({ paired: false, accounts: [], states: {} });
 const managing = ref(false);
 const googleResult = ref<GoogleImapResult>();
@@ -902,12 +904,28 @@ function closeTagMenu() {
 async function runActions(targets: readonly ThreadEntry[], action: MailListAction) {
   if (!targets.length) return;
   try {
-    const undoLabel = showThreads.value && targets.length > 1
+    const undoLabel = action.type === 'read-and-archive' ? 'Marked as read and archived' : showThreads.value && targets.length > 1
       ? `${action.type === 'delete' ? 'Delete' : action.type === 'archive' ? 'Archive' : 'Update'} ${targets.length} messages` : undefined;
     await listActions(targets, action, definitions.value, { undoLabel });
   } catch (cause) {
     feedback.showFailure(errorMessage(cause));
   }
+}
+
+function rowHoverActions(item: ListRow) {
+  return item.key !== inlineConversationKey.value && !item.targets.some((target) => target.kind === 'jmap' && isScheduledMessage(target.row));
+}
+
+function rowSwipeActions(item: ListRow) {
+  if (selection.hasSelection.value || !rowHoverActions(item)) return undefined;
+  return mailSwipeOptions(item.targets.some(({ row }) => Number(row.is_seen) === 0),
+    item.targets.every(canArchiveEntry), role.value !== 'trash' && item.targets.every(canDeleteEntry));
+}
+
+function runRowSwipe(item: ListRow, action: MessageSwipeAction) {
+  if (action === 'done') return runActions(item.targets, { type: 'read-and-archive' });
+  if (action === 'delete') return runActions(item.targets, { type: 'delete' });
+  if (action === 'read' || action === 'unread') return runActions(item.targets, { type: 'seen', value: action === 'read' });
 }
 
 function runSelected(action: MailListAction) {
@@ -1083,7 +1101,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
         </template>
       </MessageListToolbar>
       <div ref="scroller" class="imap-mail__scroll msg-list__scroller" role="region" aria-label="Messages"
-        tabindex="0" @keydown="onListKeydown">
+        tabindex="0" @keydown="onListKeydown" @scroll="closeSwipe">
         <ul v-if="visibleRows.length" class="imap-mail__rows msg-list__items" aria-label="Messages">
           <MessageListRow v-for="(item, index) in visibleRows" :key="item.key"
             :message="rowPresentation(item)" :index="index" :size="cardLayout ? CARD_ROW_HEIGHT : ROW_HEIGHT"
@@ -1099,7 +1117,8 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
             :sort="item.entry.kind === 'jmap' ? mailStore.sortForFolder(item.entry.folder.id) : 'received'"
             :tag-definitions="definitions"
             :additional-tags="rowAdditionalTags(item.targets)"
-            :hover-actions="item.key !== inlineConversationKey && !item.targets.some((target) => target.kind === 'jmap' && isScheduledMessage(target.row))"
+            :hover-actions="rowHoverActions(item)"
+            :swipe-actions="rowSwipeActions(item)"
             :archive-action="item.targets.every(canArchiveEntry)"
             :delete-action="item.targets.every(canDeleteEntry)" :tag-menu-open="tagPopover?.key === item.key"
             @row-click="(event, button) => clickRow(item, index, event, button)"
@@ -1108,6 +1127,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
             @star="runActions(item.targets, { type: 'star', value: $event })"
             @archive="runActions(item.targets, { type: 'archive' })"
             @delete="runActions(item.targets, { type: 'delete' })"
+            @swipe-action="runRowSwipe(item, $event)"
             @toggle-stack="item.stack && toggleThread(item.stack.key)"
           >
             <template v-if="item.stack && item.key === inlineConversationKey" #controls>

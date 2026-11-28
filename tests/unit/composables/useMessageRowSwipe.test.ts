@@ -2,29 +2,33 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick } from 'vue';
-import { ATTENTION_SWIPE_REVEAL_WIDTH, useAttentionRowSwipe } from '../../../src/composables/useAttentionRowSwipe';
+import { SWIPE_ACTION_WIDTH, createMessageRowSwipe } from '../../../src/composables/useMessageRowSwipe';
 
-function setup() {
+function setup(revealWidth = SWIPE_ACTION_WIDTH * 2, canCommit = true) {
   const commit = vi.fn();
   const open = vi.fn();
   const action = vi.fn();
-  let swipe!: ReturnType<typeof useAttentionRowSwipe>;
+  let swipe!: ReturnType<typeof createMessageRowSwipe>;
   const list = mount(defineComponent({
     setup() {
-      swipe = useAttentionRowSwipe(commit);
-      return () => h('ul', {
-        onPointerdown: swipe.handlers.pointerdown,
+      swipe = createMessageRowSwipe();
+      return () => h('ul', ['first', 'second'].map((key) => h('li', {
+        'data-message-row-swipe': key,
+        onPointerdown: (event: PointerEvent) => {
+          const row = event.currentTarget;
+          swipe.pointerdown(event, revealWidth, canCommit ? () => commit(key, row) : undefined);
+        },
         onPointermove: swipe.handlers.pointermove,
         onPointerup: swipe.handlers.pointerup,
         onPointercancel: swipe.handlers.pointercancel,
         onKeydown: swipe.handlers.keydown,
         onClickCapture: swipe.onClick,
-      }, ['first', 'second'].map((key) => h('li', { 'data-attention-swipe': key }, [
+      }, [
         h('div', { class: 'msg-list__item' }, [
           h('button', { class: 'msg-list__open', onClick: open }, key),
           h('button', { class: 'ordinary-control' }, 'More'),
         ]),
-        h('button', { 'data-attention-swipe-action': '', onClick: action }, 'Snooze'),
+        h('button', { 'data-message-row-swipe-action': '', onClick: action }, 'Snooze'),
       ])));
     },
   }), { attachTo: document.body });
@@ -47,21 +51,21 @@ function setup() {
   return { list, rows, swipe, touch, drag, rowButton, commit, open, action };
 }
 
-describe('Attention row swipe', () => {
+describe('Message row swipe', () => {
   it('reveals actions on a partial drag, keeps only one rail, and consumes the swipe click', async () => {
     const { list, rows, swipe, touch, drag, rowButton, commit, open, action } = setup();
     try {
       await nextTick();
       drag(80);
       expect(swipe.activeKey.value).toBe('first');
-      expect(swipe.offset.value).toBe(ATTENTION_SWIPE_REVEAL_WIDTH);
+      expect(swipe.offset.value).toBe(2 * SWIPE_ACTION_WIDTH);
       rowButton().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
       expect(open).not.toHaveBeenCalled();
       expect(swipe.activeKey.value).toBe('first');
       drag(80);
       drag(90, 272, 1);
       expect(swipe.activeKey.value).toBe('second');
-      const snooze = rows[1].get<HTMLButtonElement>('[data-attention-swipe-action]').element;
+      const snooze = rows[1].get<HTMLButtonElement>('[data-message-row-swipe-action]').element;
       touch(snooze, 'pointerdown', 268, 100);
       snooze.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
       expect(action).toHaveBeenCalledOnce();
@@ -124,6 +128,20 @@ describe('Attention row swipe', () => {
       expect(swipe.armed.value).toBe(true);
       touch(button, 'pointercancel', 60, 100);
       expect(swipe.activeKey.value).toBeUndefined();
+      expect(swipe.armed.value).toBe(false);
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      list.unmount();
+    }
+  });
+
+  it('stops at the available actions when a full swipe cannot be committed', async () => {
+    const { list, swipe, drag, commit } = setup(SWIPE_ACTION_WIDTH, false);
+    try {
+      await nextTick();
+      drag(230);
+      expect(swipe.activeKey.value).toBe('first');
+      expect(swipe.offset.value).toBe(SWIPE_ACTION_WIDTH);
       expect(swipe.armed.value).toBe(false);
       expect(commit).not.toHaveBeenCalled();
     } finally {

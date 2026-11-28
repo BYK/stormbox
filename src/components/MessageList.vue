@@ -15,6 +15,7 @@ import {
 } from '../composables/useMessageDragDrop';
 import { useMessageListFilters } from '../composables/useMessageListFilters';
 import { useMessageListViewport } from '../composables/useMessageListViewport';
+import { mailSwipeOptions, provideMessageRowSwipe, type MessageSwipeAction } from '../composables/useMessageRowSwipe';
 import { useMessageTags } from '../composables/useMessageTags';
 import { provideSenderAvatars } from '../composables/useSenderAvatars';
 import { requestTagManager } from '../composables/useTagManagerRequest';
@@ -88,6 +89,7 @@ const emit = defineEmits<{
 // Failed avatar domains are remembered for this list's lifetime and
 // shared by its rows; a remount (mail → contacts → mail) retries them.
 provideSenderAvatars();
+const { close: closeSwipe } = provideMessageRowSwipe();
 
 const folderId = computed<number | null>(() => (
   props.folderId === undefined ? mailStore.currentFolderId : props.folderId
@@ -249,7 +251,8 @@ function rowControls(row: Element): HTMLElement[] {
 
 function onControlPointerInteraction(event: MouseEvent) {
   if ((event.type === 'contextmenu' ? event.button === 2 : event.detail > 0) && event.target instanceof Element
-    && event.target.closest('[data-message-control], .msg-list__check')) {
+    && event.target.closest('[data-message-control], .msg-list__check')
+    && !event.target.closest('[data-message-row-swipe-action]')) {
     scrollEl.value?.focus({ preventScroll: true });
   }
 }
@@ -494,6 +497,14 @@ const listShowsRecipients = computed(() => folderShowsRecipients(folder.value));
 // Archiving from Archive is a no-op; the row overlay and the bulk toolbar leave it out.
 const isArchiveFolder = computed(() => folder.value?.role === 'archive');
 const isTagView = computed(() => mailStore.isTagViewId(folderId.value));
+const swipeDestinations = computed(() => {
+  const current = folder.value;
+  const canMoveTo = (role: 'archive' | 'trash') => {
+    const target = mailStore.folders.find((item) => item.account_id === current?.account_id && item.role === role);
+    return Boolean(target && mailStore.canMoveToFolder(target.id, current?.id));
+  };
+  return { archive: canMoveTo('archive'), trash: canMoveTo('trash') };
+});
 /** Share of the account the indexer has covered; a tag view lists what is indexed. */
 const tagViewCoverage = computed(() => (
   isTagView.value ? mailStore.tagViewCoverage : null
@@ -583,9 +594,9 @@ async function toggleStar(message: { id: number; is_flagged?: number | null }) {
   await mailStore.markManyFlagged([message.id], Number(message.is_flagged) !== 1, source.value);
 }
 
-async function archiveOne(id: number) {
+async function archiveOne(id: number, markRead = false) {
   try {
-    await mailStore.archiveMessages([id], source.value);
+    await mailStore.archiveMessages([id], markRead ? { ...source.value, markRead } : source.value);
   } catch (err) {
     console.warn('[message-list] archive failed', err?.message ?? err);
   }
@@ -597,6 +608,17 @@ async function deleteOne(id: number) {
   } catch (err) {
     console.warn('[message-list] delete failed', err?.message ?? err);
   }
+}
+
+function rowSwipeActions(message: CachedRow) {
+  if (hasSelection.value || !rowHoverActions(message)) return undefined;
+  return mailSwipeOptions(Number(message.is_seen) === 0, swipeDestinations.value.archive, swipeDestinations.value.trash);
+}
+
+function runRowSwipe(id: number, action: MessageSwipeAction) {
+  if (action === 'done') return archiveOne(id, true);
+  if (action === 'delete') return deleteOne(id);
+  if (action === 'read' || action === 'unread') return mailStore.markManySeen([id], action === 'read', source.value);
 }
 
 async function bulkMarkRead() {
@@ -1004,7 +1026,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, inlineReaderTarget });
       :aria-describedby="`${gridId}-instructions`"
       aria-label="Messages"
       :aria-activedescendant="activeRowDomId"
-      @scroll="onScroll"
+      @scroll="closeSwipe(); onScroll()"
       @keydown="handleKeyDown"
       @click.capture="onControlPointerInteraction"
       @contextmenu.capture="onControlPointerInteraction"
@@ -1036,6 +1058,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, inlineReaderTarget });
             :shows-recipients="listShowsRecipients"
             :sort="listSort"
             :hover-actions="rowHoverActions(visibleMessages[v.index])"
+            :swipe-actions="rowSwipeActions(visibleMessages[v.index])"
             :archive-action="!isArchiveFolder"
             :draggable="!isTagView"
             :tag-definitions="tagDefinitions"
@@ -1048,6 +1071,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, inlineReaderTarget });
             @tag="openRowTagPicker(visibleMessages[v.index], $event)"
             @archive="archiveOne(visibleMessages[v.index].id)"
             @delete="deleteOne(visibleMessages[v.index].id)"
+            @swipe-action="runRowSwipe(visibleMessages[v.index].id, $event)"
           >
             <template #after-row>
               <InlineMailReader v-if="inlineMessageId === visibleMessages[v.index].id" :id="inlineReaderId">

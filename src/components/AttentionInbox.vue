@@ -3,8 +3,8 @@ import { Bell, Check, CircleAlert, Mail, MailOpen, Star, Trash2 } from '@lucide/
 import { useElementSize } from '@vueuse/core';
 import { computed, nextTick, ref, shallowReactive, useId, watch, watchPostEffect } from 'vue';
 
-import { useAttentionRowSwipe } from '../composables/useAttentionRowSwipe';
 import { useListSelection } from '../composables/useListSelection';
+import { provideMessageRowSwipe, type MessageSwipeAction, type MessageSwipeOptions } from '../composables/useMessageRowSwipe';
 import { provideSenderAvatars } from '../composables/useSenderAvatars';
 import type { ImapAttentionAction } from '../sync/backends/imap/attention-relay';
 import { browserTriageMessageKey } from '../triage/browser-model';
@@ -16,7 +16,6 @@ import { CARD_LAYOUT_WIDTH, CARD_ROW_HEIGHT, ROW_HEIGHT, conversationRow, recipi
 import type { MessageTagDefinition, ResolvedTag } from '../utils/message-tags';
 import AppIconButton from './AppIconButton.vue';
 import AttentionRowMenu from './AttentionRowMenu.vue';
-import AttentionSwipeActions from './AttentionSwipeActions.vue';
 import InlineMailReader from './InlineMailReader.vue';
 import MessageListRow from './MessageListRow.vue';
 import SelectableListHeader from './SelectableListHeader.vue';
@@ -68,6 +67,8 @@ const rowHeight = computed(() => cardLayout.value ? CARD_ROW_HEIGHT : ROW_HEIGHT
 const expandedBundles = ref(new Set<string>());
 const inlineTargets = shallowReactive(new Map<string, HTMLElement>());
 provideSenderAvatars();
+const { close: closeSwipe } = provideMessageRowSwipe();
+const attentionSwipe: MessageSwipeOptions = { reveal: ['delete', 'snooze'], full: 'done' };
 
 const bundleKey = (bundle: TriageBundle) => `bundle:${bundle.id}`;
 const messageKey = (message: TriageMessage) => `message:${browserTriageMessageKey(message)}`;
@@ -133,15 +134,6 @@ const selection = useListSelection({
 const { selectionCount, hasSelection } = selection;
 const selectedMessages = computed(() => visibleMessages.value.filter(messageChecked));
 const swipeMenus = new Map<string, InstanceType<typeof AttentionRowMenu>>();
-const { activeKey: swipeKey, offset: swipeOffset, dragging: swipeDragging, armed: swipeArmed,
-  handlers: swipeHandlers, onClick: onSwipeClick, close: closeSwipe } = useAttentionRowSwipe((key, row) => {
-  const bundle = visibleBundles.value.find(({ id }) => id === key);
-  if (!bundle || !canSwipe(bundle)) return;
-  emit('done', bundle);
-  void keepFilterFocus(row.querySelector('.msg-list__open'));
-});
-watch(() => swipeKey.value == null || visibleBundles.value.some((bundle) => bundle.id === swipeKey.value && canSwipe(bundle)),
-  (available) => { if (!available) closeSwipe(); });
 const allSelected = computed(() => hasSelection.value && selectionCount.value === visibleMessages.value.length);
 const selectionUnread = computed(() => selectedMessages.value.some((message) => Number(rowFor(message).is_seen) === 0));
 const selectionStarred = computed(() => selectedMessages.value.some((message) => Number(rowFor(message).is_flagged) === 1));
@@ -226,8 +218,7 @@ function actionDisabled(message: TriageMessage): boolean {
 
 function canSwipe(bundle: TriageBundle): boolean {
   return bundle.status !== 'done' && bundle.status !== 'snoozed'
-    && !hasSelection.value && !showMembers(bundle) && inlineKey.value !== bundleKey(bundle)
-    && !bundle.messages.some(({ message }) => actionDisabled(message));
+    && !hasSelection.value && !bundle.messages.some(({ message }) => actionDisabled(message));
 }
 
 function setSwipeMenu(key: string, menu: unknown) {
@@ -235,12 +226,14 @@ function setSwipeMenu(key: string, menu: unknown) {
   else swipeMenus.delete(key);
 }
 
-function swipeSnooze(bundle: TriageBundle, event: MouseEvent) {
-  const anchor = event.currentTarget instanceof HTMLElement
-    ? event.currentTarget.closest('.attention-inbox__bundle')?.querySelector<HTMLElement>('.msg-list__open')
-    : undefined;
-  closeSwipe();
-  if (anchor) swipeMenus.get(bundle.id)?.showSnooze(anchor);
+function swipeBundle(bundle: TriageBundle, action: MessageSwipeAction, trigger: HTMLElement | null) {
+  if (action === 'snooze') {
+    if (trigger) swipeMenus.get(bundle.id)?.showSnooze(trigger);
+  } else if (action === 'done' || action === 'delete') {
+    if (action === 'done') emit('done', bundle);
+    else emit('bundle-action', bundle, { type: 'trash' });
+    void keepFilterFocus(trigger);
+  }
 }
 
 function bundleContext(bundle: TriageBundle): string {
@@ -385,16 +378,12 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
       <p v-if="!loading && visibleBundles.length === 0" class="attention-inbox__status">
         {{ emptyMessage }}
       </p>
-      <ul v-if="visibleBundles.length > 0" class="attention-inbox__bundles msg-list__items"
-        v-on="swipeHandlers" @click.capture="onSwipeClick">
+      <ul v-if="visibleBundles.length > 0" class="attention-inbox__bundles msg-list__items">
         <MessageListRow
           v-for="bundle in visibleBundles"
           :key="bundle.id"
           class="attention-inbox__bundle"
-          :class="{ 'attention-inbox__bundle--swiping': swipeKey === bundle.id,
-            'attention-inbox__bundle--dragging': swipeKey === bundle.id && swipeDragging }"
-          :data-attention-swipe="canSwipe(bundle) ? bundle.id : undefined"
-          :style="swipeKey === bundle.id ? { '--attention-swipe-offset': `${swipeOffset}px` } : undefined"
+          :swipe-actions="canSwipe(bundle) ? attentionSwipe : undefined"
           :message="bundleRow(bundle)"
           :conversation-count="bundle.messages.length"
           :stack-expanded="expandedBundles.has(bundle.id)"
@@ -414,6 +403,7 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
           @row-click="(_event, trigger) => emit('open-bundle', bundle, trigger)"
           @checkbox-click="toggleSelection(bundle, $event)"
           @toggle-stack="toggleBundle(bundle)"
+          @swipe-action="(action, trigger) => swipeBundle(bundle, action, trigger)"
         >
           <template #controls>
             <AttentionRowMenu
@@ -432,9 +422,6 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
             />
           </template>
           <template #after-row>
-            <AttentionSwipeActions v-if="swipeKey === bundle.id" :armed="swipeArmed" :dragging="swipeDragging"
-              @delete="closeSwipe(); applyBundleAction(bundle, { type: 'trash' }, $event)"
-              @snooze="swipeSnooze(bundle, $event)" />
             <InlineMailReader v-if="inlineKey === bundleKey(bundle)" :id="inlinePanelId(bundleKey(bundle))">
               <div
                 :ref="(element) => setInlineTarget(bundleKey(bundle), element)"
@@ -515,30 +502,6 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.attention-inbox__bundle[data-attention-swipe] > :deep(.msg-list__item) {
-  touch-action: pan-y pinch-zoom;
-  transition: background .06s ease, translate 150ms ease-out;
-}
-
-.attention-inbox__bundle--swiping {
-  position: relative;
-  overflow-x: clip;
-}
-
-.attention-inbox__bundle--swiping.msg-list__row--stack { --attention-swipe-card-inset: 10px; }
-.attention-inbox__bundle--swiping > :deep(.msg-list__item) {
-  z-index: 1;
-  translate: calc(-1 * var(--attention-swipe-offset));
-  background: var(--panel);
-}
-.attention-inbox__bundle--swiping.is-focused > :deep(.msg-list__item) { background: var(--rowActive); }
-.attention-inbox__bundle--swiping > :deep(.msg-list__item .msg-list__row-controls) { visibility: hidden; }
-.attention-inbox__bundle--dragging > :deep(.msg-list__item) { transition: none; }
-
-@media (prefers-reduced-motion: reduce) {
-  .attention-inbox__bundle[data-attention-swipe] > :deep(.msg-list__item) { transition: none; }
 }
 
 .attention-inbox__header {

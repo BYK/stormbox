@@ -1,10 +1,23 @@
 import { useEventListener } from '@vueuse/core';
-import { ref } from 'vue';
+import { inject, provide, ref, type InjectionKey } from 'vue';
 
-export const ATTENTION_SWIPE_REVEAL_WIDTH = 128;
+export const SWIPE_ACTION_WIDTH = 64;
 const REVEAL_THRESHOLD = 44;
 const AXIS_THRESHOLD = 12;
 const EDGE_MARGIN = 24;
+
+export type MessageSwipeAction = 'delete' | 'snooze' | 'done' | 'read' | 'unread';
+export interface MessageSwipeOptions {
+  reveal: readonly MessageSwipeAction[];
+  full?: MessageSwipeAction;
+}
+
+export function mailSwipeOptions(unread: boolean, canArchive: boolean, canDelete: boolean): MessageSwipeOptions {
+  return {
+    reveal: canDelete ? ['delete', unread ? 'read' : 'unread'] : [unread ? 'read' : 'unread'],
+    full: canArchive ? 'done' : undefined,
+  };
+}
 
 interface SwipePointer {
   id: number;
@@ -14,13 +27,27 @@ interface SwipePointer {
   y: number;
   offset: number;
   width: number;
+  revealWidth: number;
+  commit?: () => void;
 }
 
 function targetRow(target: EventTarget | null) {
-  return target instanceof Element ? target.closest<HTMLElement>('[data-attention-swipe]') : null;
+  return target instanceof Element ? target.closest<HTMLElement>('[data-message-row-swipe]') : null;
 }
 
-export function useAttentionRowSwipe(commit: (key: string, row: HTMLElement) => void) {
+const swipeContext: InjectionKey<ReturnType<typeof createMessageRowSwipe>> = Symbol('message-row-swipe');
+
+export function provideMessageRowSwipe() {
+  const swipe = createMessageRowSwipe();
+  provide(swipeContext, swipe);
+  return swipe;
+}
+
+export function useMessageRowSwipe() {
+  return inject(swipeContext, null);
+}
+
+export function createMessageRowSwipe() {
   const activeKey = ref<string>();
   const offset = ref(0);
   const dragging = ref(false);
@@ -48,23 +75,24 @@ export function useAttentionRowSwipe(commit: (key: string, row: HTMLElement) => 
   });
   useEventListener('blur', close);
 
-  function pointerdown(event: PointerEvent) {
+  function pointerdown(event: PointerEvent, revealWidth: number, commit?: () => void) {
     if (event.pointerType !== 'touch' || !event.isPrimary
       || event.clientX < EDGE_MARGIN || event.clientX > window.innerWidth - EDGE_MARGIN) return;
     if (!(event.target instanceof Element)) return;
 
     const row = targetRow(event.target);
-    const key = row?.dataset.attentionSwipe;
-    if (!row || key === undefined || event.target.closest('.msg-list__item')?.parentElement !== row) return;
+    const key = row?.dataset.messageRowSwipe;
+    if (!row || row !== event.currentTarget || key === undefined || event.target.closest('.msg-list__item')?.parentElement !== row) return;
     const control = event.target.closest('button, input, select, textarea, a, summary, [contenteditable], [data-message-control]');
     if (control && !control.classList.contains('msg-list__open')) return;
 
-    pointer = { id: event.pointerId, key, row, x: event.clientX, y: event.clientY, offset: offset.value, width: row.clientWidth };
+    pointer = { id: event.pointerId, key, row, x: event.clientX, y: event.clientY, offset: offset.value,
+      width: row.clientWidth, revealWidth, commit };
   }
 
   function pointermove(event: PointerEvent) {
     if (!pointer || pointer.id !== event.pointerId) return;
-    if (pointer.row.dataset.attentionSwipe !== pointer.key) {
+    if (pointer.row.dataset.messageRowSwipe !== pointer.key) {
       close();
       return;
     }
@@ -84,8 +112,8 @@ export function useAttentionRowSwipe(commit: (key: string, row: HTMLElement) => 
 
     // Measure commitment from the start of this drag, even on an already-open rail.
     const commitDistance = Math.min(320, Math.max(160, pointer.width * 0.6));
-    armed.value = -dx >= commitDistance;
-    offset.value = Math.min(pointer.width, Math.max(0, pointer.offset - dx));
+    armed.value = Boolean(pointer.commit) && -dx >= commitDistance;
+    offset.value = Math.min(pointer.commit ? pointer.width : pointer.revealWidth, Math.max(0, pointer.offset - dx));
     if (event.cancelable) event.preventDefault();
   }
 
@@ -98,10 +126,10 @@ export function useAttentionRowSwipe(commit: (key: string, row: HTMLElement) => 
     suppressClickUntil = Date.now() + 500;
     if (armed.value) {
       close();
-      commit(finished.key, finished.row);
+      finished.commit?.();
     } else if (offset.value >= REVEAL_THRESHOLD) {
       dragging.value = false;
-      offset.value = ATTENTION_SWIPE_REVEAL_WIDTH;
+      offset.value = finished.revealWidth;
     } else close();
   }
 
@@ -117,7 +145,7 @@ export function useAttentionRowSwipe(commit: (key: string, row: HTMLElement) => 
       return;
     }
     const dismissesRail = activeRow && targetRow(event.target) === activeRow
-      && event.target instanceof Element && !event.target.closest('[data-attention-swipe-action]');
+      && event.target instanceof Element && !event.target.closest('[data-message-row-swipe-action]');
     if (!dismissesRail) return;
     close();
     if (event.detail > 0) {
@@ -136,7 +164,7 @@ export function useAttentionRowSwipe(commit: (key: string, row: HTMLElement) => 
   }
 
   return {
-    activeKey, offset, dragging, armed, close, onClick,
-    handlers: { pointerdown, pointermove, pointerup, pointercancel, keydown },
+    activeKey, offset, dragging, armed, close, onClick, pointerdown,
+    handlers: { pointermove, pointerup, pointercancel, keydown },
   };
 }
