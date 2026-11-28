@@ -26,6 +26,7 @@ import {
 } from '@lucide/vue';
 
 import { useMessageAttachments } from '../composables/useMessageAttachments';
+import { useMailNavigation } from '../composables/useMailNavigation';
 import { useMessageTags } from '../composables/useMessageTags';
 import { requestTagManager } from '../composables/useTagManagerRequest';
 import { invokeThunderbirdShortcut } from '../composables/useThunderbirdShortcuts';
@@ -181,6 +182,7 @@ async function toggleMaximized() {
 }
 
 const mailStore = useMailStore();
+const navigation = useMailNavigation();
 const authStore = useAuthStore();
 const composeStore = useComposeStore();
 const settingsStore = useSettingsStore();
@@ -1039,7 +1041,7 @@ function closeMessageView() {
     emit('back');
     return;
   }
-  mailStore.selectMessage(null);
+  if (!navigation?.closeReader()) mailStore.selectMessage(null);
   mailStore.clearSelection();
 }
 </script>

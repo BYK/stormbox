@@ -20,6 +20,7 @@ import { JMAP_SERVER_URL } from '../defines';
 import type { AttentionCache } from '../db/attention';
 import type { Repository } from '../db/repository';
 import { useAttentionBundleActionsStore } from '../stores/attention-bundle-actions-store';
+import { useMailNavigation, type AttentionFilter, type AttentionLocation, type ReaderLocation } from '../composables/useMailNavigation';
 import { useAuthStore } from '../stores/auth-store';
 import { useComposeStore } from '../stores/compose-store';
 import { useImapOptimisticActions } from '../stores/imap-optimistic-actions-store';
@@ -62,6 +63,9 @@ const authStore = useAuthStore();
 const composeStore = useComposeStore();
 const bundleActions = useAttentionBundleActionsStore().forOwner(props.ownerId);
 const { definitions: tagDefinitions } = useMessageTags();
+const navigation = useMailNavigation();
+const currentFilter = ref<AttentionFilter>('attention');
+const pendingReader = shallowRef<ReaderLocation>();
 const reading = shallowRef<Reading>();
 const openedBundle = shallowRef<TriageBundle>();
 const showConversation = ref(false);
@@ -422,6 +426,7 @@ function releaseJmapReader(previous?: Reading) {
 }
 
 async function closeReader() {
+  pendingReader.value = undefined;
   const previous = reading.value;
   reading.value = undefined;
   openedBundle.value = undefined;
@@ -436,6 +441,50 @@ async function closeReader() {
     ?.focus({ preventScroll: true });
   openingButton = undefined;
 }
+
+function recordLocation(open?: ReaderLocation, mode: 'push' | 'replace' = 'push') {
+  navigation?.record({ space: 'attention', filter: currentFilter.value, ...(open && { reader: open }) }, mode);
+}
+
+function dismissReader() {
+  void closeReader();
+  recordLocation(undefined, 'replace');
+}
+
+function backToList() {
+  if (!navigation?.closeReader()) dismissReader();
+}
+
+function changeFilter(filter: AttentionFilter) {
+  void closeReader();
+  currentFilter.value = filter;
+  recordLocation();
+}
+
+function restoreLocation(target: AttentionLocation) {
+  void closeReader();
+  currentFilter.value = target.filter ?? 'attention';
+  pendingReader.value = target.reader;
+}
+
+watch(() => navigation?.restored.value, (target) => {
+  if (target?.space === 'attention') restoreLocation(target);
+}, { immediate: true });
+
+watch([pendingReader, unfilteredBundles], ([target, groups]) => {
+  if (!target) return;
+  const bundle = groups.find(({ messages }) => messages.some(({ message }) => browserTriageMessageKey(message) === target.key));
+  if (!bundle) return;
+  const message = bundle.messages.find(({ message }) => browserTriageMessageKey(message) === target.key)?.message;
+  if (!message) return;
+  currentFilter.value = bundle.status === 'done' || bundle.status === 'snoozed' ? 'handled'
+    : bundle.status === 'update' ? 'updates' : 'attention';
+  if (target.thread) openedBundle.value = bundle;
+  showConversation.value = Boolean(target.thread && bundle.messages.length > 1);
+  readMessage(message);
+  pendingReader.value = undefined;
+  focusReader(null);
+});
 
 function findImapMessage(message: TriageMessage) {
   return imapByMessage.value.get(browserTriageMessageKey(message));
@@ -465,25 +514,29 @@ function focusReader(trigger: EventTarget | null) {
 }
 
 function openMessage(message: TriageMessage, trigger: EventTarget | null) {
+  pendingReader.value = undefined;
   if (inPlace.value && !openedBundle.value && activeMessageKey.value === browserTriageMessageKey(message)) {
-    void closeReader();
+    backToList();
     return;
   }
   openedBundle.value = undefined;
   showConversation.value = false;
   readMessage(message);
   focusReader(trigger);
+  recordLocation({ key: browserTriageMessageKey(message) });
 }
 
 function openBundle(bundle: TriageBundle, trigger: EventTarget | null) {
+  pendingReader.value = undefined;
   if (inPlace.value && activeBundle.value?.id === bundle.id) {
-    void closeReader();
+    backToList();
     return;
   }
   openedBundle.value = bundle;
   showConversation.value = bundle.messages.length > 1;
   readMessage(bundle.leading.message);
   focusReader(trigger);
+  recordLocation({ key: browserTriageMessageKey(bundle.leading.message), thread: true });
 }
 
 async function runBatchAction(messages: readonly TriageMessage[], action: MailListAction | { type: 'trash' }, undoLabel?: string) {
@@ -557,7 +610,7 @@ watch([() => mailStore.selectedMessageId, jmapRowsById, imap, activeBundle], () 
   if (!available && bundle) {
     readMessage(bundle.leading.message);
   } else if (!available || (current.kind === 'jmap' && mailStore.selectedMessageId !== current.message.id)) {
-    void closeReader();
+    dismissReader();
   }
 });
 
@@ -575,7 +628,7 @@ const readerProps = computed(() => ({
   imap: imapReader.value,
 }));
 const readerEvents = {
-  back: closeReader,
+  back: backToList,
   toggleMaximized: () => { maximized.value = !maximized.value; },
   imapAction: (action: ImapAttentionAction) =>
     reading.value?.kind === 'imap' && runMessageAction(reading.value.message, action),
@@ -649,6 +702,7 @@ onBeforeUnmount(() => {
         :loading="loading"
         :error="error"
         :status="statusText"
+        :filter="currentFilter"
         :inline-reading="inPlace"
         :open-bundle-id="activeBundle?.id"
         :open-message="reading?.message"
@@ -661,7 +715,8 @@ onBeforeUnmount(() => {
         @message-action="runMessageAction"
         @selection-action="runSelectionAction"
         @inline-target="inlineTarget = $event"
-        @inline-hidden="closeReader"
+        @inline-hidden="dismissReader"
+        @filter-change="changeFilter"
         @done="(bundle) => setBundleDisposition(bundle, 'done')"
         @snooze="(bundle, until) => setBundleDisposition(bundle, { snoozeUntil: until })"
         @restore="(bundle) => setBundleDisposition(bundle, 'restore')"
@@ -742,7 +797,7 @@ onBeforeUnmount(() => {
         :active-key="activeMessageKey"
         :inline="inPlace && activeBundle.messages.length > 1"
         :back-label="readerBackLabel"
-        @back="closeReader"
+        @back="backToList"
       >
         <template #actions>
           <AttentionRowMenu

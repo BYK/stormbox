@@ -344,6 +344,7 @@ beforeEach(() => {
   document.title = APP_TITLE;
   window.localStorage?.clear();
   window.sessionStorage?.clear();
+  window.history.replaceState(null, '', '/');
   setWindowWidth(1280);
   const authStore = useAuthStore();
   authStore.status = AUTH_STATE.CONNECTED;
@@ -363,6 +364,42 @@ afterEach(() => {
 });
 
 describe('App mail layout', () => {
+  it('restores a folder and open message on Back and Forward without pushing another entry', async () => {
+    const mail = useMailStore();
+    mail.currentFolderId = 1;
+    const wrapper = mountApp();
+    await flushPromises();
+    const inbox = history.state;
+    const push = vi.spyOn(history, 'pushState');
+
+    mail.selectFolder(2);
+    await nextTick();
+    const archive = history.state;
+    mail.selectMessage(42, 2);
+    await nextTick();
+    const opened = history.state;
+    // A programmatic preview change replaces the current mail entry.
+    expect(push).toHaveBeenCalledOnce();
+
+    async function restore(state: unknown) {
+      history.replaceState(state, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate', { state }));
+      await flushPromises();
+    }
+
+    await restore(archive);
+    expect(mail.selectedMessageId).toBeNull();
+    expect(mail.currentFolderId).toBe(2);
+    await restore(inbox);
+    expect(mail.currentFolderId).toBe(1);
+    await restore(opened);
+    expect(mail.currentFolderId).toBe(2);
+    expect(mail.selectedMessageId).toBe(42);
+    expect(wrapper.find('.message-view').exists()).toBe(true);
+    expect(push).toHaveBeenCalledOnce();
+    push.mockRestore();
+  });
+
   it('places the planned maintenance notice above the toolbar and keeps it dismissed in the tab', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-19T22:00:00Z'));

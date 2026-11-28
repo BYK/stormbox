@@ -9,6 +9,7 @@ import { useMailStore } from '../stores/mail-store';
 import { useBulkActionItems } from '../composables/useBulkActionItems';
 import { useInlineReading } from '../composables/useInlineReading';
 import { useListSelection } from '../composables/useListSelection';
+import { useMailNavigation } from '../composables/useMailNavigation';
 import {
   useMessageDragDrop,
   useMessageDropTarget,
@@ -36,6 +37,7 @@ import TagPickerDropdown from './TagPickerDropdown.vue';
 import TagPickerPopover, { type PopoverAnchor } from './TagPickerPopover.vue';
 
 const mailStore = useMailStore();
+const navigation = useMailNavigation();
 
 /**
  * One message list column. The primary column follows the folder the
@@ -171,7 +173,13 @@ useResizeObserver(inlineReaderRegion, measureInlineReader, { box: 'border-box' }
 
 function openMessage(id: number | null) {
   mailStore.selectMessage(id, id == null ? undefined : folderId.value);
-  if (id != null) emit('open', id);
+  if (id == null) return;
+  const current = navigation?.current.value;
+  if (current?.space === 'mail' && current.list.kind === 'native') navigation?.record({
+    space: 'mail', list: { kind: 'native', folderId: mailStore.currentFolderId },
+    reader: { key: String(id), ...(folderId.value != null && { folderId: folderId.value }), ...(props.listId && { columnId: props.listId }) },
+  });
+  emit('open', id);
 }
 
 const {
@@ -464,7 +472,7 @@ function onRowClick(index, event) {
     selectNone();
   }
   if (!hadSelection && id === openMessageId.value) {
-    openMessage(null);
+    if (!navigation?.closeReader()) openMessage(null);
     return;
   }
   openMessage(id);
@@ -912,6 +920,10 @@ function focusColumnControl() {
   toolbar.value?.focusColumnControl();
 }
 
+function focusMessages() {
+  scrollEl.value?.focus({ preventScroll: true });
+}
+
 // Keyboard focus survives a row removal: when the focused element left
 // the DOM with its row (Delete, Archive, a move), focus goes to the list
 // itself instead of falling to the document body.
@@ -932,7 +944,7 @@ watch(() => visibleMessages.value.length, async (count, previous) => {
   (scrollEl.value ?? msgListEl.value?.querySelector<HTMLElement>('input, button'))?.focus();
 });
 
-defineExpose({ focusColumnControl, focusFolderPicker, inlineReaderTarget });
+defineExpose({ focusColumnControl, focusFolderPicker, focusMessages, inlineReaderTarget });
 </script>
 
 <template>

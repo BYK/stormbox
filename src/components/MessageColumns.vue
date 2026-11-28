@@ -113,6 +113,11 @@ const areaEl = ref<HTMLElement | null>(null);
 function rememberActiveColumn(id: string) {
   columnsStore.lastActiveColumnId = id;
 }
+
+function focusActiveList() {
+  const list = listHandles.get(columnsStore.lastActiveColumnId ?? PRIMARY_COLUMN_ID) ?? listHandles.get(PRIMARY_COLUMN_ID);
+  list?.focusMessages?.();
+}
 onMounted(async () => {
   const id = columnsStore.lastActiveColumnId;
   if (!id || !areaEl.value) return;
@@ -123,7 +128,7 @@ onMounted(async () => {
   areaEl.value.scrollLeft = column.offsetLeft - areaEl.value.offsetLeft;
 });
 
-defineExpose({ addColumn, removeColumn, inlineReaderTarget });
+defineExpose({ addColumn, removeColumn, focusActiveList, inlineReaderTarget });
 </script>
 
 <template>

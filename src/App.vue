@@ -21,6 +21,7 @@ import { useThunderbirdShortcuts } from './composables/useThunderbirdShortcuts';
 import { useImapInboxUnread } from './composables/useImapInboxUnread';
 import { useInboxFavicon } from './composables/useInboxFavicon';
 import { useInlineReading } from './composables/useInlineReading';
+import { provideMailNavigation, type AppLocation, type AppSpace, type MailListLocation } from './composables/useMailNavigation';
 import { getRepositoryAsync } from './composables/useRepository';
 import { CACHED_ACCOUNT_KEY, readCachedAccount } from './pwa/cached-account';
 import { APP_TITLE } from './app-config';
@@ -83,8 +84,6 @@ const beaconStore = useFeatureBeaconsStore();
 const readInPlace = useInlineReading();
 const messageColumns = ref<InstanceType<typeof MessageColumns> | null>(null);
 
-type AppSpace = 'attention' | 'contacts' | 'mail';
-
 interface ContactsViewHandle {
   requestFilterChange: (next: string) => Promise<boolean>;
   requestLeave: () => Promise<boolean>;
@@ -93,7 +92,8 @@ interface ContactsViewHandle {
 const initialQuery = new URLSearchParams(window.location.search);
 const googleReturningToMail = initialQuery.has('google_imap')
   && window.sessionStorage.getItem(GOOGLE_IMAP_RETURN_SPACE) === 'mail';
-const space = ref<AppSpace>(initialQuery.get('view') === 'attention' && !googleReturningToMail ? 'attention' : 'mail');
+const space = ref<AppSpace>(initialQuery.get('view') === 'contacts' ? 'contacts'
+  : initialQuery.get('view') === 'attention' && !googleReturningToMail ? 'attention' : 'mail');
 const imapMail = ref<InstanceType<typeof ImapMail>>();
 const imapFolderNav = ref<HTMLElement | null>(null);
 const unifiedInboxNav = ref<HTMLElement | null>(null);
@@ -280,9 +280,90 @@ watch(displayedMessageView, (visible) => {
 
 function closeInlineMessage() {
   const list = inlineReaderTarget.value?.closest<HTMLElement>('.msg-list__scroller');
-  mailStore.selectMessage(null);
+  if (!navigation.closeReader()) mailStore.selectMessage(null);
+  mailStore.clearSelection();
   list?.focus({ preventScroll: true });
 }
+
+let lastMailList: MailListLocation | undefined;
+let applyingNavigation: AppLocation | undefined;
+let contactsLeave: Promise<boolean> | undefined;
+const nativeList = () => ({ kind: 'native' as const, folderId: mailStore.currentFolderId });
+const navigation = provideMailNavigation(() => authStore.accountId, applyNavigation, (target) => allowSpaceChange(target.space));
+
+function allowSpaceChange(next: AppSpace) {
+  if (space.value !== 'contacts' || next === 'contacts' || !contactsViewEl.value) return true;
+  if (contactsLeave) return contactsLeave;
+  const decision = contactsViewEl.value.requestLeave();
+  contactsLeave = decision;
+  const clear = () => { if (contactsLeave === decision) contactsLeave = undefined; };
+  void decision.then(clear, clear);
+  return decision;
+}
+
+function applyNavigation(target: AppLocation) {
+  const previousSpace = space.value;
+  const wasReadingNative = previousSpace === 'mail' && !imapFolderSelected.value && mailStore.selectedMessageId != null;
+  applyingNavigation = target;
+  space.value = target.space;
+  if (target.space === 'mail' && target.list.kind === 'native') {
+    const folderId = target.list.folderId;
+    const select = () => {
+      if (applyingNavigation !== target) return;
+      if (imapFolderSelected.value) imapMail.value?.clearFolder(false);
+      if (folderId != null && folderId !== mailStore.currentFolderId) mailStore.selectFolder(folderId);
+      const id = Number(target.reader?.key);
+      const readerFolderId = target.reader?.folderId ?? folderId;
+      if (target.reader) {
+        const columns = columnsStore.columns.filter((column) => column.folderId === readerFolderId);
+        const column = columns.find(({ id }) => id === target.reader?.columnId) ?? columns[0];
+        if (column) columnsStore.lastActiveColumnId = column.id;
+      }
+      mailStore.selectMessage(Number.isSafeInteger(id) ? id : null, readerFolderId);
+      mailStore.clearSelection();
+    };
+    // Attention releases its JMAP reader when the space unmounts.
+    if (previousSpace === 'attention') void nextTick(select).then(finish);
+    else { select(); void nextTick(finish); }
+  } else {
+    void nextTick(finish);
+  }
+  function finish() {
+    if (applyingNavigation !== target) return;
+    applyingNavigation = undefined;
+    if (wasReadingNative && target.space === 'mail' && target.list.kind === 'native' && !target.reader) {
+      messageColumns.value?.focusActiveList();
+    }
+  }
+}
+
+watch(navigation.current, (target) => {
+  if (target?.space === 'mail') lastMailList = target.list;
+}, { flush: 'sync' });
+
+watch(() => authStore.accountId, (owner, previous) => {
+  if (owner == null || (previous != null && previous !== owner)) {
+    navigation.reset();
+    lastMailList = undefined;
+  }
+  if (owner == null) return;
+  const target: AppLocation = space.value !== 'mail' ? { space: space.value }
+    : { space: 'mail', list: initialQuery.get('view') === 'unified' ? { kind: 'unified' } : nativeList() };
+  navigation.initialize(target, initialQuery.has('google_imap'));
+}, { immediate: true });
+
+watch([() => mailStore.currentFolderId, () => mailStore.selectedMessageId, () => mailStore.openMessageFolderId],
+  ([folderId, id, folder], [previousFolder]) => {
+  if (applyingNavigation || space.value !== 'mail' || imapFolderSelected.value) return;
+  const current = navigation.current.value;
+  if (current?.space !== 'mail' || current.list.kind !== 'native') return;
+  if (current.list.folderId === folderId && current.reader?.key === (id == null ? undefined : String(id))
+    && (id == null || current.reader?.folderId === (folder ?? undefined))) return;
+  const reader = id == null ? undefined : { key: String(id), ...(folder != null && { folderId: folder }),
+    ...(current.reader?.columnId && { columnId: current.reader.columnId }) };
+  const push = previousFolder != null && folderId !== previousFolder;
+  navigation.record({ space: 'mail', list: nativeList(), ...(reader && { reader }) }, push ? 'push' : 'replace');
+}, { flush: 'post' });
 const singleColumnLayout = computed(() => windowWidth.value < SINGLE_COLUMN_WIDTH);
 const shouldUseSingleMailColumn = computed(() =>
   space.value === 'mail'
@@ -500,16 +581,10 @@ async function updateQuickFilterQuery(next: string) {
 async function requestSpaceChange(next: string): Promise<boolean> {
   if (next !== 'mail' && next !== 'contacts' && next !== 'attention') return false;
   if (next === space.value) return true;
-  if (
-    space.value === 'contacts'
-    && contactsViewEl.value
-    && !await contactsViewEl.value.requestLeave()
-  ) return false;
-  const url = new URL(window.location.href);
-  if (next === 'attention') url.searchParams.set('view', 'attention');
-  else if (url.searchParams.get('view') === 'attention') url.searchParams.delete('view');
-  if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
-  space.value = next;
+  const allowed = allowSpaceChange(next);
+  if (!(typeof allowed === 'boolean' ? allowed : await allowed)) return false;
+  const target: AppLocation = next === 'mail' ? { space: 'mail', list: lastMailList ?? nativeList() } : { space: next };
+  if (!navigation.visit(target)) return false;
   quickFilterQuery.value = '';
   return true;
 }

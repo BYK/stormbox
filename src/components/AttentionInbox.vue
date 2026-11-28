@@ -4,6 +4,7 @@ import { useElementSize } from '@vueuse/core';
 import { computed, nextTick, ref, shallowReactive, useId, watch, watchPostEffect } from 'vue';
 
 import { useListSelection } from '../composables/useListSelection';
+import type { AttentionFilter } from '../composables/useMailNavigation';
 import { provideMessageRowSwipe, type MessageSwipeAction, type MessageSwipeOptions } from '../composables/useMessageRowSwipe';
 import { provideSenderAvatars } from '../composables/useSenderAvatars';
 import type { ImapAttentionAction } from '../sync/backends/imap/attention-relay';
@@ -25,6 +26,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   error?: string | null;
   status?: string;
+  filter?: AttentionFilter;
   inlineReading?: boolean;
   openBundleId?: string;
   openMessage?: TriageMessage;
@@ -45,6 +47,7 @@ const emit = defineEmits<{
   'selection-action': [messages: TriageMessage[], action: ImapAttentionAction];
   'inline-target': [target: HTMLElement | undefined];
   'inline-hidden': [];
+  'filter-change': [filter: AttentionFilter];
   done: [bundle: TriageBundle];
   snooze: [bundle: TriageBundle, until: number];
   restore: [bundle: TriageBundle];
@@ -57,7 +60,8 @@ const filters = [
 ] as const;
 
 type Filter = typeof filters[number]['key'];
-const selectedFilter = ref<Filter>('attention');
+const selectedFilter = ref<Filter>(props.filter ?? 'attention');
+watch(() => props.filter, (value) => { if (value) selectedFilter.value = value; });
 const headingId = useId();
 const filterBar = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
@@ -119,6 +123,12 @@ const stackSubjects = computed(() => new Map(visibleBundles.value.filter(({ mess
 const visibleMessages = computed(() => visibleBundles.value.flatMap(({ messages }) => messages.map(({ message }) => message)));
 const chronologicalItems = (bundle: TriageBundle) => [...bundle.messages].reverse();
 const showMembers = (bundle: TriageBundle) => expandedBundles.value.has(bundle.id) && inlineKey.value !== bundleKey(bundle);
+watch(() => props.openMessage, (message) => {
+  if (!message || props.openBundleId) return;
+  const key = browserTriageMessageKey(message);
+  const bundle = visibleBundles.value.find(({ messages }) => messages.some(({ message }) => browserTriageMessageKey(message) === key));
+  if (bundle && bundle.messages.length > 1) expandedBundles.value.add(bundle.id);
+});
 const selectionRows = computed(() => visibleBundles.value.flatMap((bundle) => [
   { key: bundleKey(bundle), row: bundle, messages: bundle.messages.map(({ message }) => message) },
   ...(showMembers(bundle) && bundle.messages.length > 1
@@ -185,6 +195,12 @@ function applySelectionAction(action: ImapAttentionAction, event: MouseEvent) {
 function filterName(filter: typeof filters[number]): string {
   const count = bundlesByFilter.value[filter.key].length;
   return `${filter.name}, ${count} ${count === 1 ? 'bundle' : 'bundles'}`;
+}
+
+function selectFilter(filter: Filter) {
+  if (filter === selectedFilter.value) return;
+  selectedFilter.value = filter;
+  emit('filter-change', filter);
 }
 
 function rowFor(message: TriageMessage): MessageRowLike & { id: number | string } {
@@ -343,7 +359,7 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
             :aria-label="filterName(filter)"
             :title="filterName(filter)"
             :aria-pressed="selectedFilter === filter.key"
-            @click="selectedFilter = filter.key"
+            @click="selectFilter(filter.key)"
           >
             <component :is="filter.icon" class="attention-inbox__filter-icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
             <span class="attention-inbox__filter-label">{{ filter.label }}</span>

@@ -7,6 +7,7 @@ import { useBulkActionItems } from '../composables/useBulkActionItems';
 import { imapEntry, useImapReader } from '../composables/useImapReader';
 import { useInlineReading } from '../composables/useInlineReading';
 import { useListSelection } from '../composables/useListSelection';
+import { useMailNavigation, type MailListLocation, type MailLocation, type ReaderLocation } from '../composables/useMailNavigation';
 import { useMailListActions, usesGmailLabels, type MailListAction } from '../composables/useMailListActions';
 import { mailSwipeOptions, provideMessageRowSwipe, type MessageSwipeAction } from '../composables/useMessageRowSwipe';
 import { useMessageTags } from '../composables/useMessageTags';
@@ -84,6 +85,8 @@ const feedback = useMailActionFeedbackStore();
 const { definitions } = useMessageTags();
 provideSenderAvatars();
 const { close: closeSwipe } = provideMessageRowSwipe();
+const navigation = useMailNavigation();
+const pendingReader = shallowRef<ReaderLocation>();
 const cache = shallowRef<AttentionCache>({ paired: false, accounts: [], states: {} });
 const managing = ref(false);
 const googleResult = ref<GoogleImapResult>();
@@ -476,6 +479,7 @@ function toggleImapThreads() {
   closeReader();
   expandedThreads.value.clear();
   selection.selectNone();
+  recordLocation();
 }
 
 function rowContext(entry: ThreadEntry) {
@@ -500,7 +504,10 @@ async function loadCache() {
   cache.value = next;
   imapActions.reconcileCache(props.ownerId, checkpoint, inbox.path);
   if (!viewChosen) restoreMailView();
-  if (selected.value && !account.value) clearFolder();
+  if (selected.value && !account.value) {
+    clearFolder(false);
+    navigation?.record({ space: 'mail', list: { kind: 'native', folderId: mailStore.currentFolderId } }, 'replace');
+  }
 }
 
 async function loadSelectedFolder() {
@@ -682,7 +689,7 @@ function refreshCurrent() {
 
 function rememberView(view?: SavedView) {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has('google_imap')) {
+  if (!navigation && !url.searchParams.has('google_imap')) {
     if (view?.kind === 'unified') url.searchParams.set('view', 'unified');
     else if (url.searchParams.get('view') === 'unified') url.searchParams.delete('view');
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
@@ -712,10 +719,10 @@ function savedView(): SavedView | undefined {
 function restoreMailView() {
   const view = savedView();
   viewChosen = true;
-  if (view?.kind === 'unified') pickUnified(false);
+  if (view?.kind === 'unified') pickUnified(false, 'replace');
   else if (view?.kind === 'imap') {
     if (cache.value.accounts.some(({ relay_id }) => relay_id === view.accountId)) {
-      void pickFolder(view.accountId, view.path, false);
+      void pickFolder(view.accountId, view.path, false, 'replace');
     } else rememberView();
   }
 }
@@ -729,12 +736,81 @@ function releaseJmapMessage() {
 }
 
 function closeReader() {
+  pendingReader.value = undefined;
   openedThread.value = undefined;
   lastExpandedMessageKey.value = undefined;
   activeMessageKey.value = undefined;
   releaseJmapMessage();
   reader.close();
 }
+
+function backToList() {
+  if (navigation?.closeReader()) return;
+  dismissReader();
+}
+
+function dismissReader() {
+  closeReader();
+  recordLocation(undefined, 'replace');
+}
+
+function currentList(): MailListLocation | undefined {
+  if (unified.value) return { kind: 'unified' };
+  if (threadedFolder.value) return { kind: 'threaded', folderId: threadedFolder.value.id };
+  if (selected.value) return { kind: 'imap', ...selected.value, threaded: imapThreaded.value };
+}
+
+function recordLocation(open?: ReaderLocation, mode: 'push' | 'replace' | false = 'push') {
+  const list = currentList();
+  if (mode && list) navigation?.record({ space: 'mail', list, ...(open && { reader: open }) }, mode);
+}
+
+function restoreLocation(target: MailLocation) {
+  viewChosen = true;
+  const { list } = target;
+  if (list.kind === 'native') {
+    if (active.value) clearFolder(false);
+    return;
+  }
+  if (list.kind === 'unified') pickUnified(false, false, target.reader?.jmapLimit);
+  else if (list.kind === 'threaded') openJmapFolder(mailStore.folderById(list.folderId), false, target.reader?.jmapLimit);
+  else {
+    void pickFolder(list.accountId, list.path, false, false);
+    imapThreaded.value = Boolean(list.threaded);
+  }
+  const limit = target.reader?.jmapLimit;
+  if (limit && limit > jmapLimit.value) {
+    jmapLimit.value = limit;
+    void loadJmap().catch(reportJmapError);
+  }
+  closeReader();
+  selection.selectNone();
+  pendingReader.value = target.reader;
+}
+
+watch(() => mailStore.folders, () => {
+  const target = navigation?.restored.value;
+  if (repo && target?.space === 'mail' && target.list.kind === 'threaded'
+    && threadedFolder.value?.id !== target.list.folderId && mailStore.folderById(target.list.folderId)) restoreLocation(target);
+});
+
+watch(() => navigation?.restored.value, (target) => {
+  if (repo && target?.space === 'mail') restoreLocation(target);
+}, { flush: 'post' });
+
+watch([pendingReader, entriesByKey], ([target, entries]) => {
+  const entry = target && entries.get(target.key);
+  if (!target || !entry) return;
+  const thread = threadByMember.value.get(entry.key);
+  if (thread) {
+    const index = filteredThreads.value.indexOf(thread);
+    if (index >= visibleThreadLimit.value) visibleThreadLimit.value = index + 1;
+    if (!target.thread && thread.previous.length) expandedThreads.value.add(thread.key);
+  }
+  const key = target.thread && thread?.previous.length ? `conversation:${thread.key}` : entry.key;
+  showRow(entry, key, Boolean(target.thread), null);
+  pendingReader.value = undefined;
+});
 
 function resetView() {
   viewChosen = true;
@@ -763,44 +839,54 @@ function resetView() {
   maximized.value = false;
 }
 
-function clearFolder() {
+function clearFolder(record = true) {
   resetView();
   rememberView();
   emit('folder-selected', false);
+  if (record) void nextTick(() => {
+    if (!active.value && navigation?.current.value?.space === 'mail' && navigation.current.value.list.kind !== 'native') {
+      navigation.record({ space: 'mail', list: { kind: 'native', folderId: mailStore.currentFolderId } });
+    }
+  });
 }
 
 function focusHeading() {
   return nextTick(() => listHeading.value?.focus({ preventScroll: true }));
 }
 
-function pickUnified(focus = true) {
+function pickUnified(focus = true, mode: 'push' | 'replace' | false = 'push', limit = PAGE_SIZE) {
   if (unified.value) return;
   resetView();
   unified.value = true;
+  jmapLimit.value = limit;
   rememberView({ kind: 'unified' });
   emit('folder-selected', true);
+  recordLocation(undefined, mode);
   if (focus) void focusHeading();
   void loadJmap().catch(reportJmapError);
   void refreshInboxes();
 }
 
-function openJmapFolder(folder: InboxFolder | null | undefined) {
+function openJmapFolder(folder: InboxFolder | null | undefined, record = true, limit = PAGE_SIZE) {
   if (!folder || folder.role === 'scheduled' || threadedFolder.value?.id === folder.id) return;
   resetView();
   threadedFolder.value = folder;
+  jmapLimit.value = limit;
   rememberView();
   emit('folder-selected', true);
+  recordLocation(undefined, record ? 'push' : false);
   void focusHeading();
   void loadJmap().catch(reportJmapError);
 }
 
-async function pickFolder(accountId: string, path: string, focus = true) {
+async function pickFolder(accountId: string, path: string, focus = true, mode: 'push' | 'replace' | false = 'push') {
   if (selected.value?.accountId === accountId && selected.value.path === path) return;
   resetView();
   selected.value = { accountId, path };
   expandAccount(accountId);
   rememberView({ kind: 'imap', accountId, path });
   emit('folder-selected', true);
+  recordLocation(undefined, mode);
   if (focus) void focusHeading();
   const current = selected.value;
   await loadSelectedFolder().catch((cause) => {
@@ -821,9 +907,16 @@ function showMessage(entry: ThreadEntry) {
 }
 
 function openRow({ entry, nested, key }: ListRow, button: HTMLElement | null) {
+  pendingReader.value = undefined;
+  const thread = showThreads.value && !nested;
+  showRow(entry, key, thread, button);
+  recordLocation({ key: entry.key, thread, ...(entry.kind === 'jmap' && { jmapLimit: jmapLimit.value }) });
+}
+
+function showRow(entry: ThreadEntry, key: string, thread: boolean, button: HTMLElement | null) {
   focusedId.value = key;
   lastExpandedMessageKey.value = undefined;
-  openedThread.value = showThreads.value && !nested ? threadByMember.value.get(entry.key) : undefined;
+  openedThread.value = thread ? threadByMember.value.get(entry.key) : undefined;
   showMessage(entry);
   openingButton = button;
   if (singlePane.value && !inlineReading.value) void nextTick(() => readerPane.value?.focus({ preventScroll: true }));
@@ -840,7 +933,7 @@ function clickRow(row: ListRow, index: number, event: MouseEvent, button: HTMLEl
   selection.selectNone();
   focusedId.value = row.key;
   const isOpen = rowFocused(row);
-  if (!wasSelecting && isOpen) closeReader();
+  if (!wasSelecting && isOpen) backToList();
   else openRow(row, button);
 }
 
@@ -849,16 +942,16 @@ watch([() => mailStore.selectedMessageId, () => mailStore.selectedMessageFolderI
   if (key && !entries.has(key)) {
     const remaining = conversationEntries.value.at(-1);
     if (remaining) showMessage(remaining);
-    else closeReader();
+    else dismissReader();
     return;
   }
   const current = jmapReading.value;
-  if (current && (current.id !== id || current.folderId !== folderId)) closeReader();
+  if (current && (current.id !== id || current.folderId !== folderId)) dismissReader();
 });
 
 watch(sideReading, (next) => emit('detail-visible', next));
 watch(inlineAnchorKey, (key, previous) => {
-  if (previous && !key && inlineReading.value && reading.value && !maximized.value) closeReader();
+  if (previous && !key && inlineReading.value && reading.value && !maximized.value) dismissReader();
 });
 watch(reading, (next) => {
   if (next) return;
@@ -999,8 +1092,10 @@ onMounted(async () => {
       }
     });
     unsubscribePush = onWebPushRefresh(onVisible);
-    if (!viewChosen && (new URL(window.location.href).searchParams.get('view') === 'unified'
-      || savedView()?.kind === 'unified')) pickUnified(false);
+    const target = navigation?.restored.value;
+    if (target?.space === 'mail') restoreLocation(target);
+    else if (!viewChosen && (new URL(window.location.href).searchParams.get('view') === 'unified'
+      || savedView()?.kind === 'unified')) pickUnified(false, 'replace');
     await loadCache().catch((cause) => { accountError.value = errorMessage(cause); });
     if (!mounted) return;
     const url = new URL(window.location.href);
@@ -1157,7 +1252,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
         :subject="threadSubject(conversationEntries[0]?.subject)" :messages="conversationMessages" :active-key="activeMessageKey"
         :inline="readingInline && conversationEntries.length > 1"
         :back-label="readingInline ? 'Collapse conversation' : undefined"
-        @expand="lastExpandedMessageKey = $event" @back="closeReader">
+        @expand="lastExpandedMessageKey = $event" @back="backToList">
         <template #actions>
           <AppIconButton v-if="conversationEntries.some(({ row }) => row.is_flagged === 1)"
             title="Unstar conversation" aria-label="Unstar conversation"
@@ -1184,7 +1279,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
       </ConversationReader>
       <div v-else class="imap-mail__reader-content">
         <MessageView v-if="jmapReading || readerProps" :imap="readerProps" :maximized="maximized" :back-label="readingInline ? 'Collapse message' : 'Back'"
-          @back="closeReader" @toggle-maximized="maximized = !maximized"
+          @back="backToList" @toggle-maximized="maximized = !maximized"
           @imap-action="reader.current.value && reader.runAction(reader.current.value, $event)"
           @imap-compose="reader.composeResponse" />
       </div>
