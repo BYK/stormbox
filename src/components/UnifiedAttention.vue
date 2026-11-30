@@ -535,9 +535,10 @@ function openBundle(bundle: TriageBundle, trigger: EventTarget | null) {
   }
   openedBundle.value = bundle;
   showConversation.value = bundle.messages.length > 1;
-  readMessage(bundle.leading.message);
+  const message = bundle.messages[0].message;
+  readMessage(message);
   focusReader(trigger);
-  recordLocation({ key: browserTriageMessageKey(bundle.leading.message), thread: true });
+  recordLocation({ key: browserTriageMessageKey(message), thread: true });
 }
 
 async function runBatchAction(messages: readonly TriageMessage[], action: MailListAction | { type: 'trash' }, undoLabel?: string) {

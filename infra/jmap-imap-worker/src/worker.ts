@@ -1,3 +1,5 @@
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { type Env, accessToken, mailAccounts, MAX_IMAP_ACCOUNTS } from './config';
 import { canSubmitAttentionMessage, submitAttentionMessage } from './attention-submission';
 import { GOOGLE_CALLBACK_PATH, GOOGLE_START_PATH, googleOAuthConfiguration } from './google-auth';
@@ -7,7 +9,8 @@ import { jmap, session, type JmapAccount, type JmapStore } from './jmap';
 import { isTagKeyword } from './keywords';
 import {
   listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
-  readMessage, readMessageSource, runMessageBatch, type ImapBatchOperation, type ImapTagPatch, type MailAccount, type MoveAction,
+  readMessage, readMessageSource, runMessageBatch, searchMessages,
+  type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type MailAccount, type MoveAction,
 } from './mail-transport';
 import {
   getManagedAccount, listManagedAccounts, listManagedIds, managedAccountInput, registerManagedAccount, removeManagedAccount,
@@ -113,6 +116,41 @@ function requestedMailbox(params: URLSearchParams) {
   const value = params.get('mailbox') ?? 'INBOX';
   if (!value || value.length > 1024 || /[\0\r\n]/.test(value)) throw new HttpError(400, 'invalid_mailbox');
   return value.toUpperCase() === 'INBOX' ? 'INBOX' : value;
+}
+
+function readSearchPosition(cursor: unknown, binding: string): ImapSearchPosition | undefined {
+  if (cursor === undefined) return;
+  if (typeof cursor !== 'string' || cursor.length > 12_288 || !/^[A-Za-z0-9_-]+$/.test(cursor)) {
+    throw new HttpError(400, 'invalid_search_cursor');
+  }
+  try {
+    const position = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (position?.binding === binding && typeof position.mailbox === 'string'
+      && position.mailbox.length > 0 && position.mailbox.length <= 1024 && !/[\0\r\n]/.test(position.mailbox)
+      && (position.beforeUid === undefined
+        ? position.uidValidity === undefined
+        : Number.isInteger(position.beforeUid) && position.beforeUid > 1 && position.beforeUid <= 0xffffffff
+          && typeof position.uidValidity === 'string' && /^[1-9]\d{0,9}$/.test(position.uidValidity)
+          && Number(position.uidValidity) <= 0xffffffff)) {
+      const { mailbox, uidValidity, beforeUid, incomplete } = position;
+      return { mailbox, uidValidity, beforeUid, incomplete: incomplete === true };
+    }
+  } catch {
+    // Invalid cursor payload.
+  }
+  throw new HttpError(400, 'invalid_search_cursor');
+}
+
+async function searchAccount(request: Request, account: MailAccount) {
+  const input = await readJson(request, 16_384);
+  const query = typeof input?.query === 'string' ? input.query.trim() : '';
+  if (!query || query.length > 512 || /[\p{Cc}\p{Cs}]/u.test(query)) throw new HttpError(400, 'invalid_search_query');
+  const limit: number = input.limit === undefined ? 50 : input.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, 'invalid_number');
+  const binding = createHash('sha256').update(JSON.stringify([account.id, query])).digest('base64url');
+  const { next, ...page } = await searchMessages(account, query, limit, readSearchPosition(input.cursor, binding));
+  const nextCursor = next ? Buffer.from(JSON.stringify({ ...next, binding })).toString('base64url') : undefined;
+  return json({ ...page, ...(nextCursor ? { nextCursor } : {}) });
 }
 
 async function folderWindow(env: Env, account: MailAccount, managed: boolean, mailbox: string, limit: number) {
@@ -352,6 +390,10 @@ async function relay(request: Request, url: URL, env: Env): Promise<Response> {
   }
   const account = configured ?? (managed ? await getManagedAccount(env, id) : undefined);
   if (!account) throw new HttpError(404, 'account_not_found');
+  if (parts.length === 3 && subresource === 'search') {
+    if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+    return searchAccount(request, account);
+  }
   if (parts.length === 3 && subresource === 'send' && request.method === 'POST') {
     if (!managed) throw new HttpError(401, 'unauthorized');
     return submitAttentionMessage(request, account, env);

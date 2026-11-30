@@ -7,7 +7,10 @@ import ConversationReader, { type ConversationReaderMessage } from '../../../src
 
 describe('ConversationReader', () => {
   it('keeps multiple readers open in chronological order and collapses them independently', async () => {
-    const earlier = { key: 'imap:"First folder":4', sender: 'Ada', preview: 'Earlier reply', timestamp: 1_700_000_000_000, unread: true };
+    const earlier = {
+      key: 'imap:"First folder":4', sender: 'Ada', preview: 'Earlier [reply](https://example.org/reply) <img src="https://example.org/image"',
+      timestamp: 1_700_000_000_000, unread: true,
+    };
     const later = { key: 'jmap:9', sender: 'Grace', preview: 'Most recent reply', timestamp: 1_700_080_000_000 };
     const messages: ConversationReaderMessage[] = [later, earlier];
     const wrapper = mount(ConversationReader, {
@@ -30,6 +33,7 @@ describe('ConversationReader', () => {
       expect(wrapper.get('h2').text()).toBe('Shared conversation');
       expect(first.text()).toContain('Ada');
       expect(first.text()).toContain('Earlier reply');
+      expect(first.text()).not.toContain('https://example.org');
       expect(first.text()).toContain('unread');
       expect(second.attributes('aria-label')).toBe('Collapse message from Grace');
       expect(first.attributes('aria-expanded')).toBe('false');

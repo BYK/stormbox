@@ -39,8 +39,9 @@ import {
   type ContactsTrashDocument,
   type ContactsTrashShardDocument,
 } from '../constants/contacts-trash-document';
-import type { ContactTrashDetail, ContactTrashLookup } from '../types/db';
+import type { ContactTrashDetail, ContactTrashLookup, FolderRow, JmapMailSearchHit, MessageRow } from '../types/db';
 import { mailActionPatch } from '../types/mail-action';
+import { MAIL_SEARCH_PAGE_SIZE, mailSearchTerms } from '../utils/mail-search-query';
 import {
   emptySettingsDocument,
   mergeSettingsDocuments,
@@ -66,6 +67,62 @@ const TAG_VIEW_ELIGIBLE_SQL = `NOT EXISTS (
     AND excluded_folder.account_id = m.account_id
     AND excluded_folder.role IN ('trash', 'archive')
 )`;
+
+const MAIL_SEARCH_SOURCE_FOLDER_SQL = `JOIN folders source ON source.id = (
+  SELECT folder.id FROM folder_messages membership
+  JOIN folders folder ON folder.id = membership.folder_id
+  WHERE membership.message_id = m.id AND folder.account_id = m.account_id
+    AND folder.is_deleted = 0 AND folder.may_read_items IS NOT 0
+  ORDER BY CASE folder.role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 WHEN 'junk' THEN 3 WHEN 'trash' THEN 3 ELSE 2 END,
+           folder.id
+  LIMIT 1
+)`;
+
+const DOWNLOADED_SEARCH_TERM_SQL = `(
+  instr(lower(coalesce(m.subject, '') || char(31) || coalesce(m.from_text, '') || char(31)
+    || coalesce(m.to_text, '') || char(31) || coalesce(m.preview, '')), ?) > 0
+  OR EXISTS (
+    SELECT 1 FROM message_addresses address
+    WHERE address.message_id = m.id
+      AND instr(lower(coalesce(address.name, '') || char(31) || coalesce(address.email, '')), ?) > 0
+  )
+  OR EXISTS (
+    SELECT 1 FROM body_values value
+    LEFT JOIN body_parts part ON part.message_id = value.message_id AND part.part_id = value.part_id
+    WHERE value.message_id = m.id AND coalesce(lower(part.media_type),
+      CASE WHEN value.kind = 'text' THEN 'text/plain' END) = 'text/plain'
+      AND instr(lower(value.value), ?) > 0
+  )
+)`;
+
+async function mailSearchHits(
+  tx: any,
+  rows: Array<MessageRow & { search_folder_id: number }>,
+): Promise<JmapMailSearchHit[]> {
+  const folderIds = [...new Set(rows.map((row) => row.search_folder_id))];
+  if (folderIds.length === 0) return [];
+  const folders: FolderRow[] = await tx.all(
+    `SELECT * FROM folders WHERE id IN (${placeholdersFor(folderIds)})`, folderIds,
+  );
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  return rows.map(({ search_folder_id: folderId, ...row }) => ({ folder: byId.get(folderId)!, row }));
+}
+
+async function mailSearchHitsById(
+  tx: any, accountId: number, column: 'id' | 'remote_id', ids: readonly (number | string)[],
+): Promise<JmapMailSearchHit[]> {
+  const rowsById = new Map<number | string, MessageRow & { search_folder_id: number }>();
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const batch = ids.slice(offset, offset + 500);
+    const rows: Array<MessageRow & { search_folder_id: number }> = await tx.all(
+      `SELECT m.*, source.id AS search_folder_id FROM messages m
+       ${MAIL_SEARCH_SOURCE_FOLDER_SQL}
+       WHERE m.account_id = ? AND m.${column} IN (${placeholdersFor(batch)})`, [accountId, ...batch],
+    );
+    for (const row of rows) rowsById.set(row[column], row);
+  }
+  return mailSearchHits(tx, ids.map((id) => rowsById.get(id)).filter(Boolean));
+}
 
 function identityRowFromDatabase(row: any) {
   if (!row) return null;
@@ -2216,6 +2273,47 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
           ORDER BY qi.position`,
         [accountId, view.id, offset, offset + limit],
       );
+    },
+
+    [DB_RPC.MESSAGE_SEARCH_DOWNLOADED]: async ({ accountId, query, position = 0 }): Promise<JmapMailSearchHit[]> => {
+      if (!Number.isSafeInteger(position) || position < 0) throw new Error('Invalid search result position.');
+      const terms = mailSearchTerms(query);
+      if (!terms.length) return [];
+      const params = terms.flatMap((term) => {
+        const normalized = term.toLowerCase();
+        return [normalized, normalized, normalized];
+      });
+      return engine.transaction(async (tx) => mailSearchHits(tx, await tx.all(
+        `SELECT m.*, source.id AS search_folder_id FROM messages m
+         ${MAIL_SEARCH_SOURCE_FOLDER_SQL}
+         WHERE m.account_id = ? AND ${terms.map(() => DOWNLOADED_SEARCH_TERM_SQL).join(' AND ')}
+         ORDER BY m.received_at DESC, m.id DESC LIMIT ? OFFSET ?`,
+        [accountId, ...params, MAIL_SEARCH_PAGE_SIZE, position],
+      )));
+    },
+
+    [DB_RPC.MESSAGE_READ_SEARCH_HITS]: async ({ accountId, ids }): Promise<JmapMailSearchHit[]> => {
+      const unique = [...new Set<number>(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+      if (!unique.length) return [];
+      return engine.transaction((tx) => mailSearchHitsById(tx, accountId, 'id', unique));
+    },
+
+    [DB_RPC.MESSAGE_PERSIST_SEARCH_PAGE]: async ({ accountId, messages, startedAt }): Promise<JmapMailSearchHit[]> => {
+      if (!messages.length) return [];
+      const ids: string[] = messages.map((message) => message.remoteId);
+      const hits = await engine.transaction(async (tx) => {
+        const current = await tx.all(
+          `SELECT remote_id FROM messages WHERE account_id = ? AND updated_at > ?
+            AND remote_id IN (${placeholdersFor(ids)})`, [accountId, startedAt, ...ids],
+        );
+        const newer = new Set(current.map((row) => row.remote_id));
+        await persistMessageRecordsInTx(tx, accountId, messages.filter(({ remoteId }) => !newer.has(remoteId)), now());
+        return mailSearchHitsById(tx, accountId, 'remote_id', ids);
+      });
+      broadcaster.touch(TABLE_FAMILIES.THREADS);
+      broadcaster.touch(TABLE_FAMILIES.FOLDERS);
+      broadcaster.touch(TABLE_FAMILIES.MESSAGES);
+      return hits;
     },
 
     /**

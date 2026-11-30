@@ -161,6 +161,10 @@ function makeRepo() {
     async listAccounts() { return []; },
     async listFolders() { return []; },
     async getAttentionImapUnreadCount() { return 0; },
+    async getAttentionCache() { return { paired: false, accounts: [], states: {} }; },
+    async searchDownloadedJmapMail() { return []; },
+    async searchDownloadedImapMail() { return []; },
+    async searchJmapMail() { return { hits: [] }; },
     async listMessagesForView() { return []; },
     async queryViewProgress() { return { total: 0, covered: 0, percent: 0 }; },
     async ensureFolderWindow() { return { total: 0, fetched: 0 }; },
@@ -201,13 +205,14 @@ function makeRepo() {
 
 const mountedWrappers = [];
 
-function mountApp({ realMessageList = false } = {}) {
+function mountApp({ realMessageList = false, realMailSearch = false } = {}) {
   const wrapper = mount(App, {
     attachTo: document.body,
     global: {
       stubs: {
         LoginGate: { template: '<div />' },
-        FolderTree: { template: '<aside />' },
+        FolderTree: { template: realMailSearch
+          ? '<aside><slot name="unified-inbox" /><slot name="connected-accounts" /></aside>' : '<aside />' },
         MessageList: realMessageList ? false : {
           props: ['quickFilterQuery'],
           template: '<section class="msg-list" :data-filter="quickFilterQuery">list</section>',
@@ -1171,19 +1176,22 @@ describe('App mail layout', () => {
     expect(onboardingSetting()).toEqual({ beaconsSeenThrough: LATEST_BEACON_SEQ });
   });
 
-  it('filters messages from the shared header box in the Mail space', async () => {
+  it('starts a server search from the shared header and replaces the mailbox list', async () => {
     const mailStore = useMailStore();
     mailStore.selectedMessageId = 42;
-
-    const wrapper = mountApp();
+    repoInstance = makeRepo();
+    const search = vi.spyOn(repoInstance, 'searchJmapMail');
+    const wrapper = mountApp({ realMailSearch: true });
     await flushPromises();
 
-    expect(wrapper.find('.quick-filter').exists()).toBe(true);
+    const input = wrapper.get('.quick-filter__input');
+    await input.setValue('alice');
+    await input.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
 
-    await wrapper.get('.quick-filter__input').setValue('alice');
-    await nextTick();
-
-    expect(wrapper.get('.msg-list').attributes('data-filter')).toBe('alice');
+    expect(wrapper.find('section[aria-label="Search results"]').exists()).toBe(true);
+    expect(wrapper.find('.msg-list[data-filter]').exists()).toBe(false);
+    expect(search).toHaveBeenCalledWith(1, 'alice', 0, { signal: expect.any(AbortSignal) });
     expect(mailStore.selectedMessageId).toBeNull();
   });
 
@@ -1228,11 +1236,11 @@ describe('App mail layout', () => {
   });
 
   it('clears the shared query whenever the active space changes', async () => {
-    const wrapper = mountApp();
+    const wrapper = mountApp({ realMailSearch: true });
     await flushPromises();
 
     await wrapper.get('.quick-filter__input').setValue('mail term');
-    expect(wrapper.get('.msg-list').attributes('data-filter')).toBe('mail term');
+    expect(wrapper.find('section[aria-label="Search results"]').exists()).toBe(true);
 
     await wrapper.get('[aria-label="Contacts"]').trigger('click');
     await nextTick();
@@ -1356,8 +1364,8 @@ describe('App mail layout', () => {
     await flushPromises();
     const input = wrapper.get('.quick-filter__input');
 
-    expect(input.attributes('placeholder')).toBe('Filter local mail');
-    expect(input.attributes('aria-label')).toBe('Filter local mail by sender, recipient, or subject');
+    expect(input.attributes('placeholder')).toBe('Search mail');
+    expect(input.attributes('aria-label')).toBe('Search mail across accounts');
     // Web scheme by default: `/` is the badge, both keys are announced.
     expect(input.attributes('aria-keyshortcuts')).toBe('/ Control+K');
     expect(wrapper.get('.quick-filter__shortcut').text()).toBe('/');
@@ -1417,7 +1425,7 @@ describe('App mail layout', () => {
     expect(brand.get('.quick-filter__wordmark').text()).toBe('Mail');
     expect(brand.get('.quick-filter__glyph').attributes('aria-hidden')).toBe('true');
     expect(brand.find('.quick-filter__glyph svg').exists()).toBe(true);
-    expect(wrapper.get('.quick-filter__input').attributes('placeholder')).toBe('Filter local mail');
+    expect(wrapper.get('.quick-filter__input').attributes('placeholder')).toBe('Search mail');
   });
 
   it('opens an app drawer from the app switcher with Mail current and the other apps linked', async () => {

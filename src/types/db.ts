@@ -164,6 +164,16 @@ export interface MessageRow {
 
 export type ScheduledUndoStatus = 'pending' | 'final' | 'canceled' | null;
 
+export interface JmapMailSearchHit {
+  folder: FolderRow;
+  row: MessageRow;
+}
+
+export interface JmapMailSearchPage {
+  hits: JmapMailSearchHit[];
+  nextPosition?: number;
+}
+
 export interface BodyAttachmentRow {
   part_id: string;
   blob_id: string | null;

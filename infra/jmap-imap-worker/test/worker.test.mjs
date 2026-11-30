@@ -186,6 +186,27 @@ test('accepts submission requests only from the paired application origin', asyn
   assert.deepEqual(await unavailable.json(), { error: 'smtp_not_configured' });
 });
 
+test('search requires pairing and validates query, page size and query-bound cursor', async () => {
+  const path = `${api}/accounts/alpha/search`;
+  const Cookie = (await pairBrowser()).headers.get('set-cookie').split(';')[0];
+  const headers = { Cookie, Origin: origin };
+  const search = (input, requestHeaders = headers) => request(path, {
+    method: 'POST', body: JSON.stringify(input), headers: requestHeaders,
+  });
+  assert.equal((await search({ query: 'invoice' }, { Origin: origin, Authorization: `Bearer ${accessToken}` })).status, 401);
+  assert.equal((await search({ query: 'invoice' }, { Cookie, Origin: 'https://other.example.test' })).status, 401);
+  assert.equal((await request(path, { headers: { Cookie } })).status, 405);
+  for (const input of [{ query: ' ' }, { query: 'a\r\nb' }, { query: 'a'.repeat(513) }]) {
+    const rejected = await search(input);
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(await rejected.json(), { error: 'invalid_search_query' });
+  }
+  assert.deepEqual(await (await search({ query: 'invoice', limit: 101 })).json(), { error: 'invalid_number' });
+  const binding = createHash('sha256').update(JSON.stringify(['alpha', 'old query'])).digest('base64url');
+  const cursor = Buffer.from(JSON.stringify({ mailbox: 'INBOX', binding })).toString('base64url');
+  assert.deepEqual(await (await search({ query: 'invoice', cursor })).json(), { error: 'invalid_search_cursor' });
+});
+
 test('requires pairing and rejects malformed tag patches before contacting a mail server', async () => {
   const message = `${api}/accounts/alpha/messages/44`;
   const paired = await pairBrowser();

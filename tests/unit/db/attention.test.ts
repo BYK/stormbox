@@ -25,6 +25,7 @@ function fakeRelay() {
   const server = { online: true, uidValidity: '3', accountTwoOnline: true, lastToken: '',
     flags: { seen: true, flagged: false }, trashed: false, archived: false, labels: ['Read later'],
     homeWindowGate: undefined as Promise<void> | undefined, workWindowGate: undefined as Promise<void> | undefined,
+    workSearchGate: undefined as Promise<void> | undefined,
     workBodyGate: undefined as Promise<void> | undefined, homeActionGate: undefined as Promise<void> | undefined,
     actionFailure: 0, actionFailureCode: '', inboxSize: 1, folderSize: 1,
     workBodyFailures: new Map<number, [status: number, code: string]>(),
@@ -42,6 +43,14 @@ function fakeRelay() {
         { id: 'work', email: 'work@example.com', name: 'Work' },
         { id: 'home', email: 'me@example.com', name: 'Home' },
       ] });
+    }
+    if (url.endsWith('/work/search')) {
+      const response = { hits: server.trashed ? [] : [{
+        mailbox: 'Archive', uidValidity: '19', specialUse: '\\Archive',
+        message: { uid: 12, subject: 'Old invoice', receivedAt: '2020-01-01T00:00:00Z', ...server.flags },
+      }], nextCursor: 'second-page' };
+      await server.workSearchGate;
+      return Response.json(response);
     }
     if (url.endsWith('/mailboxes')) {
       return Response.json({ mailboxes: [{ path: 'Clients & Projects', name: 'Clients & Projects', specialUse: null, delimiter: '/' }] });
@@ -110,6 +119,51 @@ const ownerId = 1;
 const workMessage = { accountId: 'work', mailbox: 'INBOX', uidValidity: '3', uid: 12 };
 
 describe('Attention cache', () => {
+  it('keeps an archived search hit readable and actionable outside downloaded folder windows', async () => {
+    const { handlers, fetcher, server } = fakeRelay();
+    await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });
+    const location = { ...workMessage, mailbox: 'Archive', uidValidity: '19' };
+
+    await expect(handlers[DB_RPC.IMAP_SEARCH]({ ownerId, accountId: 'work', query: 'text known only to the server' }))
+      .resolves.toMatchObject({ nextCursor: 'second-page', hits: [{ mailbox: 'Archive', message: { uid: 12 } }] });
+    expect(fetcher.mock.calls.find(([url]) => url.endsWith('/work/search'))?.[1]).toMatchObject({
+      method: 'POST', body: JSON.stringify({ query: 'text known only to the server' }),
+    });
+    const find = (query: string, include = [location]) => handlers[DB_RPC.IMAP_SEARCH_DOWNLOADED]({ ownerId, query, include });
+    await expect(find('text known only to the server')).resolves.toMatchObject([{ mailbox: 'Archive', message: { uid: 12 } }]);
+    await expect(handlers[DB_RPC.ATTENTION_BODY]({ ownerId, location })).resolves.toMatchObject({ text: 'Body from work' });
+    await expect(find('Old invoice', [])).resolves.toMatchObject([{ mailbox: 'Archive', message: { uid: 12 } }]);
+
+    const action = { type: 'star' as const, value: true };
+    const result = await handlers[DB_RPC.ATTENTION_ENQUEUE_IMAP_ACTION]({ ownerId, location, action });
+    expect(result.mutationIds).toHaveLength(1);
+    await expect(find('Old invoice')).resolves.toMatchObject([{ message: { flagged: true } }]);
+    await expect(handlers[DB_RPC.ATTENTION_APPLY_IMAP_ACTION]({ ownerId, location, action })).resolves.toEqual({ ok: true });
+    expect(server.flags.flagged).toBe(true);
+    await expect(handlers[DB_RPC.IMAP_SEARCH_DOWNLOADED]({ ownerId: 2, query: 'Old invoice', include: [location] })).resolves.toEqual([]);
+  });
+
+  it('retries a search snapshot that overlaps an edit and keeps a deleted result out of the cache', async () => {
+    const { handlers, fetcher, server } = fakeRelay();
+    await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });
+    const search = () => handlers[DB_RPC.IMAP_SEARCH]({ ownerId, accountId: 'work', query: 'invoice' });
+    const location = { ...workMessage, mailbox: 'Archive', uidValidity: '19' };
+    await search();
+    let release!: () => void;
+    server.workSearchGate = new Promise<void>((resolve) => { release = resolve; });
+    const overlapping = search();
+    await vi.waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/work/search'))).toHaveLength(2));
+    try {
+      await expect(handlers[DB_RPC.ATTENTION_APPLY_IMAP_ACTION]({ ownerId, location, action: { type: 'trash' } }))
+        .resolves.toEqual({ ok: true });
+    } finally {
+      release();
+    }
+    await expect(overlapping).resolves.toMatchObject({ hits: [] });
+    await expect(handlers[DB_RPC.IMAP_SEARCH_DOWNLOADED]({ ownerId, query: 'invoice', include: [location] })).resolves.toEqual([]);
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/work/search'))).toHaveLength(3);
+  });
+
   it('warms Inbox and opened folder bodies beyond the first batch for offline reads', async () => {
     const { handlers, server, fetcher } = fakeRelay();
     server.inboxSize = 15;

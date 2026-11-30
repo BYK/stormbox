@@ -237,6 +237,9 @@ export function makeSyncRpcHandlers({
     [DB_RPC.SYNC_ENSURE_FOLDER_WINDOW]: async ({ accountId, folderId, range }) =>
       syncClient.ensureFolderWindow(accountId, folderId, range ?? {}),
 
+    [DB_RPC.SYNC_SEARCH_JMAP_MAIL]: async ({ accountId, query, position }, { signal }: { signal?: AbortSignal } = {}) =>
+      syncClient.searchMail(accountId, query, position, signal),
+
     [DB_RPC.SYNC_SET_ACTIVE_FOLDER_VIEWS]: async ({ accountId, folderIds }) => {
       const backend = backends.get(accountId);
       if (!backend) return { applied: false };

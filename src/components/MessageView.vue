@@ -123,6 +123,7 @@ const emit = defineEmits<{
 }>();
 const messageViewEl = ref<HTMLElement | null>(null);
 const bodyScrollEl = ref<HTMLElement | null>(null);
+const inlineToolbarTarget = ref<HTMLElement | null>(null);
 watch(() => props.maximized, async (maximized) => {
   if (!maximized || props.inConversation) return;
   await nextTick();
@@ -996,6 +997,8 @@ const overflowActions = computed(() => [
     { label: 'Archive', run: archive, size: 'narrow', hidden: !canArchive.value, disabled: actionsDisabled.value },
     { label: 'Mark as junk', run: junk, size: 'secondary', hidden: !canJunk.value, disabled: actionsDisabled.value },
     { label: 'Not Junk — whitelist sender and move to Inbox', run: whitelistSender, size: 'secondary', hidden: !canWhitelistInJunk.value, disabled: whitelisting.value },
+    { label: 'Delete', run: destroy, size: 'thread-narrow', hidden: !canDelete.value, disabled: actionsDisabled.value },
+    { label: 'Reply', run: reply, size: 'thread-narrow', disabled: !canRespond.value },
     { label: 'Reply all', run: replyAll, size: 'secondary', disabled: !canRespond.value },
     { label: 'Forward', run: forward, size: 'secondary', disabled: !canRespond.value },
   ] : []),
@@ -1034,7 +1037,8 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
       <p>Select a message to read it.</p>
     </div>
     <article v-else class="message-view__article">
-      <header class="message-view__header" aria-label="Message toolbar">
+      <Teleport :to="inlineToolbarTarget" :disabled="!inConversation || !inlineToolbarTarget">
+      <header class="message-view__header" role="group" aria-label="Message toolbar">
         <AppIconButton
           v-if="showBack"
           class="message-view__action message-view__action--back"
@@ -1103,10 +1107,10 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           <AppIconButton v-if="canJunk" class="message-view__action" data-toolbar-size="secondary" :disabled="actionsDisabled" @click="junk" title="Junk" aria-label="Mark as junk">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--folder" aria-hidden="true" v-html="junkIcon" />
           </AppIconButton>
-          <AppIconButton v-if="canDelete" class="message-view__action" danger :disabled="actionsDisabled" @click="destroy" :title="actionTitle('Delete', 'delete')" aria-label="Delete">
+          <AppIconButton v-if="canDelete" class="message-view__action" data-toolbar-size="thread-narrow" danger :disabled="actionsDisabled" @click="destroy" :title="actionTitle('Delete', 'delete')" aria-label="Delete">
             <Trash2 class="message-view__toolbar-icon" :size="18" :stroke-width="1.65" />
           </AppIconButton>
-          <AppIconButton class="message-view__action" :disabled="!canRespond" @click="reply" :title="actionTitle('Reply', 'reply')" aria-label="Reply">
+          <AppIconButton class="message-view__action" data-toolbar-size="thread-narrow" :disabled="!canRespond" @click="reply" :title="actionTitle('Reply', 'reply')" aria-label="Reply">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="replyIcon" />
           </AppIconButton>
           <AppIconButton class="message-view__action" data-toolbar-size="secondary" :disabled="!canRespond" @click="replyAll" :title="actionTitle('Reply All', 'replyAll')" aria-label="Reply All">
@@ -1150,6 +1154,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
             @click="runOverflowAction($event, action.run)">{{ action.label }}</button>
         </AttentionActionMenu>
       </header>
+      </Teleport>
       <TagPickerPopover
         :anchor="tagMenuAnchor"
         :targets="messageTagTargets"
@@ -1195,6 +1200,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
               </button>
             </div>
             <span v-if="displayedDate" class="message-view__date" :title="fmtDate(displayedDate)">{{ readerDate(displayedDate) }}</span>
+            <div v-if="inConversation" ref="inlineToolbarTarget" class="message-view__inline-toolbar" />
           </div>
           <dl v-show="headerExpanded" :id="metadataId" class="message-view__metadata" aria-label="Message details">
             <div class="message-view__metadata-row">
@@ -1304,7 +1310,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   --message-html-edge-inset: 8px;
   --message-toolbar-edge-inset: 12px;
 }
-.message-view--conversation { height: auto; }
+.message-view--conversation { height: auto; border-radius: inherit; }
 .message-view--conversation .message-view__body { overflow: clip; }
 .message-view__menu-item { grid-template-columns: minmax(0, 1fr); }
 .message-view__quick-reply { margin: 12px var(--message-content-trailing-inset) 14px var(--message-content-inset); }
@@ -1336,7 +1342,6 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   padding: 6px var(--message-toolbar-edge-inset);
   border-bottom: 1px solid var(--border-soft);
 }
-.message-view--conversation .message-view__header { padding-inline-end: 46px; }
 .message-view__overflow,
 .message-view__menu-item[data-overflow-size] { display: none; }
 @container message-reader (max-width: 625px) {
@@ -1358,6 +1363,32 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   border-bottom: 1px solid var(--border-soft);
 }
 .message-view__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.message-view--conversation .message-view__details { padding-block: 9px; border-bottom: 0; }
+.message-view--conversation .message-view__identity { gap: 8px; padding-inline-end: 40px; }
+.message-view__inline-toolbar { flex: none; }
+.message-view__inline-toolbar .message-view__header {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+.message-view__inline-toolbar .message-view__header [data-toolbar-size="secondary"] { display: none; }
+.message-view__inline-toolbar .message-view__overflow { display: block; }
+.message-view__inline-toolbar .message-view__menu-item[data-overflow-size="secondary"] { display: grid; }
+@container message-reader (max-width: 565px) {
+  .message-view__inline-toolbar .message-view__header [data-toolbar-size="compact"] { display: none; }
+  .message-view__inline-toolbar .message-view__menu-item[data-overflow-size="compact"] { display: grid; }
+}
+@container message-reader (max-width: 420px) {
+  .message-view__inline-toolbar .message-view__header :is([data-toolbar-size="narrow"], [data-toolbar-size="thread-narrow"]) {
+    display: none;
+  }
+  .message-view__inline-toolbar .message-view__menu-item:is([data-overflow-size="narrow"], [data-overflow-size="thread-narrow"]) {
+    display: grid;
+  }
+}
+@container message-reader (max-width: 350px) {
+  .message-view--conversation .message-view__date { display: none; }
+}
 .message-view__participants { flex: 1; min-width: 0; }
 .message-view__sender,
 .message-view__details-toggle span {
@@ -1582,6 +1613,9 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 .message-view__html-shell {
   margin: 16px var(--message-html-edge-inset) 0;
 }
+.message-view--conversation .message-view__html-shell {
+  margin: 4px var(--message-content-trailing-inset) 0 var(--message-content-inset);
+}
 .message-view__html-frame {
   display: block;
   width: 100%;
@@ -1611,6 +1645,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 .message-view__text :deep(a) {
   color: var(--accent);
 }
+.message-view--conversation .message-view__text { padding-block-start: 8px; }
 /* Quoted text, styled like Thunderbird Desktop: the `>` markers are
  * stripped and each nesting level gets a coloured left bar from the
  * Tango palette (comm-central messageQuotes.css), cycling every five

@@ -80,6 +80,10 @@ export class SyncClient {
     return this.getBackend(accountId, SERVICE_KIND.JMAP_MAIL).ensureFolderWindow(folderId, range);
   }
 
+  searchMail(accountId: number, query: string, position: number, signal?: AbortSignal) {
+    return this.getBackend(accountId, SERVICE_KIND.JMAP_MAIL).searchMail(accountId, query, position, signal);
+  }
+
   ensureMessageBody(accountId, messageId) {
     return this.getBackend(accountId, SERVICE_KIND.JMAP_MAIL).ensureMessageBody(messageId);
   }

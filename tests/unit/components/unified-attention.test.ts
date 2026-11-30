@@ -501,13 +501,13 @@ it('batches a conversation action and advances the stacked reader after deleting
   let messages = [
     {
       uid: 17, subject: 'Please review the project', receivedAt: new Date(latest - 60_000).toISOString(),
-      messageId: originalId, seen: true, flagged: false,
+      messageId: originalId, seen: true, flagged: true,
       from: [{ name: 'Original sender', address: 'original@example.org' }],
       to: [{ address: 'owner@example.org' }],
     },
     {
       uid: 18, subject: 'Re: Please review the project', receivedAt: new Date(latest).toISOString(),
-      messageId: '<followup@example.org>', references: [originalId], seen: true, flagged: true,
+      messageId: '<followup@example.org>', references: [originalId], seen: true, flagged: false,
       from: [{ name: 'Follow-up sender', address: 'followup@example.org' }],
       to: [{ address: 'owner@example.org' }],
     },
@@ -560,6 +560,7 @@ it('batches a conversation action and advances the stacked reader after deleting
     const stack = wrapper.get('[aria-label="Messages in conversation"]');
     const summaries = stack.findAll('.conversation-reader__summary');
     expect(summaries.map((button) => button.attributes('aria-expanded'))).toEqual(['false', 'true']);
+    expect(stack.get('.message-view__identity [aria-label="Message toolbar"]').text()).toContain('Reply');
     const toolbar = wrapper.get('.conversation-reader__toolbar');
     const chooseAction = async (label: string) => {
       await toolbar.get('summary[aria-label="Conversation actions"]').trigger('click');

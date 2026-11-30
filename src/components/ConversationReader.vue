@@ -38,10 +38,19 @@ const stack = ref<HTMLOListElement | null>(null);
 const expanded = ref(new Set<string>());
 const summaryId = (key: string) => `${id}-summary-${encodeURIComponent(key)}`;
 const panelId = (key: string) => `${id}-panel-${encodeURIComponent(key)}`;
+function readablePreview(preview: string | null | undefined) {
+  return preview
+    ?.replace(/!?\[([^\]\n]*)\]\(https?:\/\/[^\s)]+\)/gi, '$1')
+    .replace(/<\/?(?:img|a|p|br|div|span|table|thead|tbody|tr|td|th)\b[^>]*(?:>|$)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const messages = computed(() => [...props.messages].sort((a, b) => a.timestamp - b.timestamp).map((message) => {
   const date = new Date(message.timestamp);
   return {
     ...message,
+    preview: readablePreview(message.preview),
     date: fmtDate(message.timestamp),
     dateTime: Number.isFinite(date.getTime()) ? date.toISOString() : undefined,
     changedSubject: baseThreadSubject(message.subject) !== baseThreadSubject(props.subject) ? message.subject : undefined,
@@ -99,7 +108,7 @@ watch(() => props.activeKey, async (key) => {
                   {{ message.sender || '(no sender)' }}<span v-if="message.unread" class="conversation-reader__unread-label">, unread</span>
                 </span>
                 <span v-if="message.changedSubject" class="conversation-reader__subject">{{ message.changedSubject }}</span>
-                <span v-if="message.preview && !expanded.has(message.key)" class="conversation-reader__preview">{{ message.preview }}</span>
+                <span v-if="message.preview" class="conversation-reader__preview">{{ message.preview }}</span>
               </span>
               <time v-if="message.date && !expanded.has(message.key)" :datetime="message.dateTime" class="conversation-reader__date">{{ message.date }}</time>
               <ChevronDown :size="15" aria-hidden="true" class="conversation-reader__chevron" />
@@ -120,28 +129,28 @@ watch(() => props.activeKey, async (key) => {
 .conversation-reader {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  justify-items: center;
   height: 100%;
   min-width: 0;
   min-height: 0;
+  container: conversation-reader / inline-size;
   background: var(--panel);
   color: var(--text);
 }
 .conversation-reader__toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   column-gap: 6px;
   min-width: 0;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border-soft);
+  width: min(100%, 64rem);
+  padding: 4px 10px;
 }
 
 .conversation-reader__title {
-  order: 1;
-  flex-basis: 100%;
+  flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 6px 6px 7px;
+  padding: 4px 0;
   overflow-wrap: anywhere;
   font-size: 18px;
   font-weight: 650;
@@ -150,9 +159,18 @@ watch(() => props.activeKey, async (key) => {
 
 .conversation-reader__actions {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   align-items: center;
   gap: 3px;
+}
+.conversation-reader--inline .conversation-reader__actions { margin-inline-start: auto; }
+@container conversation-reader (max-width: 515px) {
+  .conversation-reader__toolbar { flex-wrap: wrap; }
+  .conversation-reader__title {
+    order: 1;
+    flex-basis: 100%;
+    padding-inline: 4px;
+  }
 }
 .conversation-reader__stack {
   display: flex;
@@ -161,8 +179,9 @@ watch(() => props.activeKey, async (key) => {
   isolation: isolate;
   overscroll-behavior-y: contain;
   min-height: 0;
+  width: min(100%, 64rem);
   margin: 0;
-  padding: 8px 10px;
+  padding: 3px 10px 8px;
   list-style: none;
 }
 
@@ -170,8 +189,8 @@ watch(() => props.activeKey, async (key) => {
   position: relative;
   flex: 0 0 auto;
   min-width: 0;
-  border: 1px solid var(--control-border);
-  border-radius: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
   background: var(--panel);
 }
 
@@ -188,7 +207,7 @@ watch(() => props.activeKey, async (key) => {
 .conversation-reader__message--expanded .conversation-reader__heading {
   position: absolute;
   z-index: 1;
-  inset-block-start: 6px;
+  inset-block-start: 10px;
   inset-inline-end: 6px;
 }
 .conversation-reader__message--expanded .conversation-reader__summary {
@@ -267,14 +286,14 @@ watch(() => props.activeKey, async (key) => {
   font-size: 0.8125rem;
 }
 
-.conversation-reader__detail { min-width: 0; }
+.conversation-reader__detail { min-width: 0; border-radius: inherit; }
 
 @media (max-width: 639px) {
   .conversation-reader__toolbar { padding: 3px 6px; }
   .conversation-reader__title { font-size: 16px; }
   .conversation-reader__stack { padding: 6px; }
   .conversation-reader__summary { gap: 8px; padding-inline: 8px; }
-  .conversation-reader__message--expanded .conversation-reader__heading { inset-block-start: 3px; }
+  .conversation-reader__message--expanded .conversation-reader__heading { inset-block-start: 8px; }
 }
 
 @media (pointer: coarse) {

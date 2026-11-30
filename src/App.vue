@@ -21,7 +21,8 @@ import { useThunderbirdShortcuts } from './composables/useThunderbirdShortcuts';
 import { useImapInboxUnread } from './composables/useImapInboxUnread';
 import { useInboxFavicon } from './composables/useInboxFavicon';
 import { useInlineReading } from './composables/useInlineReading';
-import { provideMailNavigation, type AppLocation, type AppSpace, type MailListLocation } from './composables/useMailNavigation';
+import { MAIL_SEARCH_QUERY_LIMIT } from './utils/mail-search-query';
+import { provideMailNavigation, type AppLocation, type AppSpace, type FolderListLocation } from './composables/useMailNavigation';
 import { getRepositoryAsync } from './composables/useRepository';
 import { CACHED_ACCOUNT_KEY, readCachedAccount } from './pwa/cached-account';
 import { APP_TITLE } from './app-config';
@@ -117,12 +118,12 @@ const sidebarLabel = computed(() =>
   space.value === 'contacts' ? 'address book list' : 'folder list');
 const quickFilterQuery = ref('');
 const quickFilterPlaceholder = computed(() =>
-  space.value === 'contacts' ? 'Filter contacts or identities' : 'Filter local mail',
+  space.value === 'contacts' ? 'Filter contacts or identities' : 'Search mail',
 );
 const quickFilterAriaLabel = computed(() =>
   space.value === 'contacts'
     ? 'Filter contacts or identities by name or email address'
-    : 'Filter local mail by sender, recipient, or subject',
+    : 'Search mail across accounts',
 );
 const shortcutScheme = computed(() => settingsStore.get('shortcutScheme'));
 // The badge shows the scheme's first key; aria lists every binding.
@@ -287,7 +288,7 @@ function closeInlineMessage() {
   list?.focus({ preventScroll: true });
 }
 
-let lastMailList: MailListLocation | undefined;
+let lastMailList: FolderListLocation | undefined;
 let applyingNavigation: AppLocation | undefined;
 let contactsLeave: Promise<boolean> | undefined;
 const nativeList = () => ({ kind: 'native' as const, folderId: mailStore.currentFolderId });
@@ -309,6 +310,8 @@ function applyNavigation(target: AppLocation) {
   const wasReadingNative = previousSpace === 'mail' && !imapFolderSelected.value && mailStore.selectedMessageId != null;
   applyingNavigation = target;
   space.value = target.space;
+  if (target.space === 'mail' && target.list.kind === 'search') quickFilterQuery.value = target.list.query;
+  else if (target.space !== 'contacts') quickFilterQuery.value = '';
   if (target.space === 'mail' && target.list.kind === 'native') {
     const folderId = target.list.folderId;
     const select = () => {
@@ -340,9 +343,16 @@ function applyNavigation(target: AppLocation) {
   }
 }
 
-watch(navigation.current, (target) => {
-  if (target?.space === 'mail') lastMailList = target.list;
+watch(navigation.current, (target, previous) => {
+  if (target?.space === 'mail' && target.list.kind === 'search') return;
+  if (previous?.space === 'mail' && previous.list.kind === 'search') quickFilterQuery.value = '';
+  if (target?.space === 'mail' && target.list.kind !== 'search') lastMailList = target.list;
 }, { flush: 'sync' });
+
+const mailSearchActive = computed(() => {
+  const target = navigation.current.value;
+  return target?.space === 'mail' && target.list.kind === 'search';
+});
 
 watch(() => authStore.accountId, (owner, previous) => {
   if (owner == null || (previous != null && previous !== owner)) {
@@ -487,7 +497,7 @@ let contactFilterTransition: Promise<boolean> | null = null;
 
 watch(space, () => {
   contactFilterGeneration += 1;
-  quickFilterQuery.value = '';
+  if (!mailSearchActive.value) quickFilterQuery.value = '';
   if (space.value !== 'contacts') contactsDetailVisible.value = false;
   applyResponsiveLayout();
   clampColumnWidths();
@@ -574,16 +584,32 @@ async function updateQuickFilterQuery(next: string) {
     return;
   }
   if (next === quickFilterQuery.value) return;
-  if (space.value === 'mail' && mailStore.selectedMessageId != null) {
-    mailStore.selectMessage(null);
-  }
   quickFilterQuery.value = next;
+  const query = next.trim();
+  const target = navigation.current.value;
+  if (!target || target.space === 'contacts' || authStore.accountId == null) return;
+  if (!query) {
+    navigation.closeSearch();
+    return;
+  }
+  if (target.space === 'mail' && target.list.kind === 'search') {
+    if (query !== target.list.query) navigation.record({ space: 'mail', list: { ...target.list, query } }, 'replace');
+    return;
+  }
+  const returnTo = target.space === 'attention'
+    ? { space: 'attention' as const, filter: target.filter }
+    : { space: 'mail' as const, list: lastMailList ?? nativeList() };
+  if (space.value === 'mail') mailStore.selectMessage(null);
+  navigation.visit({ space: 'mail', list: { kind: 'search', query, returnTo } });
 }
 
 /** Resolves true once `next` is the active space; false if leaving was refused. */
 async function requestSpaceChange(next: string): Promise<boolean> {
   if (next !== 'mail' && next !== 'contacts' && next !== 'attention') return false;
-  if (next === space.value) return true;
+  if (next === space.value) {
+    if (next === 'mail') navigation.closeSearch();
+    return true;
+  }
   const allowed = allowSpaceChange(next);
   if (!(typeof allowed === 'boolean' ? allowed : await allowed)) return false;
   const target: AppLocation = next === 'mail' ? { space: 'mail', list: lastMailList ?? nativeList() } : { space: next };
@@ -881,10 +907,13 @@ function unwatchSystemTheme() {
           :aria-label="quickFilterAriaLabel"
           :aria-keyshortcuts="quickFilterAriaShortcut"
           :placeholder="quickFilterPlaceholder"
-          :title="space === 'contacts' ? undefined : 'Filters downloaded mail in this view'"
+          :title="space === 'contacts' ? undefined : 'Searches all folders in connected mail accounts'"
           autocomplete="off"
           spellcheck="false"
+          :maxlength="space === 'contacts' ? undefined : MAIL_SEARCH_QUERY_LIMIT"
           @input="setQuickFilterQuery"
+          @keydown.enter="imapMail?.submitSearch()"
+          @keydown.esc="mailSearchActive && clearQuickFilterQuery()"
         />
         <kbd
           v-if="quickFilterQuery.length === 0"
@@ -1033,7 +1062,7 @@ function unwatchSystemTheme() {
         @maximized="messageViewMaximized = $event"
       />
       <MessageColumns
-        v-if="displayedMessageList && !imapFolderSelected"
+        v-if="displayedMessageList && !imapFolderSelected && !mailSearchActive"
         ref="messageColumns"
         :inert="messageViewMaximized"
         :aria-hidden="messageViewMaximized"
@@ -1045,7 +1074,7 @@ function unwatchSystemTheme() {
       />
       <Teleport :to="inlineReaderTarget ?? undefined" :disabled="!inlineReaderTarget">
         <MessageView
-          v-if="(displayedMessageView || showInlineMessageView) && !imapFolderSelected"
+          v-if="(displayedMessageView || showInlineMessageView) && !imapFolderSelected && !mailSearchActive"
           v-show="displayedMessageView || inlineReaderTarget != null"
           ref="nativeReader"
           :back-label="showInlineMessageView ? 'Close message' : undefined"

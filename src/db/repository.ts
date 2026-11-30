@@ -8,7 +8,8 @@
  */
 
 import type { AttentionCache, ImapActionFailure, ImapActionRequest } from './attention';
-import type { AttentionImapDraft, AttentionImapSendResult, ImapAttentionAction, ImapMessageLocation, RelayAccount, RelayAccountInput, RelayAccountSettings, RelayMessageBody } from '../sync/backends/imap/attention-relay';
+import type { DownloadedImapSearchHit } from './imap-search-cache';
+import type { AttentionImapDraft, AttentionImapSendResult, ImapAttentionAction, ImapMessageLocation, ImapSearchPage, RelayAccount, RelayAccountInput, RelayAccountSettings, RelayMessageBody } from '../sync/backends/imap/attention-relay';
 import type { BundleState } from '../triage/smart-sort';
 import type { BundleStates } from '../triage/bundle-state-edits';
 import type {
@@ -20,6 +21,8 @@ import type {
   ContactTrashLookup,
   IdentityRow,
   IdentityUpsertInput,
+  JmapMailSearchHit,
+  JmapMailSearchPage,
   MessageRow,
 } from '../types/db';
 import type { ServerClockReferenceLike } from '../utils/schedule-time';
@@ -346,6 +349,14 @@ export class Repository {
     return this.call<RelayMessageBody | null>(DB_RPC.ATTENTION_BODY, { ownerId, location, cachedOnly });
   }
 
+  searchImapMail(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal) {
+    return this._call<ImapSearchPage>(DB_RPC.IMAP_SEARCH, { ownerId, accountId, query, cursor }, { signal });
+  }
+
+  searchDownloadedImapMail(ownerId: number, query: string, include: readonly ImapMessageLocation[] = []) {
+    return this.call<DownloadedImapSearchHit[]>(DB_RPC.IMAP_SEARCH_DOWNLOADED, { ownerId, query, include });
+  }
+
   mutateAttentionImapMessage(ownerId: number, location: ImapMessageLocation, action: ImapAttentionAction, undoable = false,
     undoExpiresAt?: number) {
     return this.call<{ mutationIds: number[] }>(DB_RPC.ATTENTION_ENQUEUE_IMAP_ACTION,
@@ -481,6 +492,18 @@ export class Repository {
    */
   listMessagesForView({ accountId, folderId, sort = 'received', offset = 0, limit = 100 }) {
     return this.call(DB_RPC.MESSAGE_LIST_FOR_VIEW, { accountId, folderId, sort, offset, limit });
+  }
+
+  searchDownloadedJmapMail(accountId: number, query: string, position = 0) {
+    return this.call<JmapMailSearchHit[]>(DB_RPC.MESSAGE_SEARCH_DOWNLOADED, { accountId, query, position });
+  }
+
+  readJmapSearchHits(accountId: number, ids: readonly number[]) {
+    return this.call<JmapMailSearchHit[]>(DB_RPC.MESSAGE_READ_SEARCH_HITS, { accountId, ids });
+  }
+
+  searchJmapMail(accountId: number, query: string, position = 0, options: { signal?: AbortSignal } = {}) {
+    return this._call<JmapMailSearchPage>(DB_RPC.SYNC_SEARCH_JMAP_MAIL, { accountId, query, position }, options);
   }
 
   queryViewProgress({ accountId, folderId, sort = 'received' }) {

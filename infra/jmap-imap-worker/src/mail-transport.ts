@@ -10,6 +10,7 @@ import {
   type MessageAddressObject,
 } from 'imapflow';
 import PostalMime from 'postal-mime';
+import { mailSearchTerms } from '../../../src/utils/mail-search-query';
 import { imapFlag, jmapKeywords, type KeywordChange, type KeywordError } from './keywords';
 
 export interface MailConnection {
@@ -69,6 +70,20 @@ export interface ImapWindow {
   total: number;
   complete: boolean;
   minUid: number | null;
+}
+
+export interface ImapSearchPosition {
+  mailbox: string;
+  uidValidity?: string;
+  beforeUid?: number;
+  incomplete?: boolean;
+}
+
+export interface ImapSearchHit {
+  mailbox: string;
+  uidValidity: string;
+  specialUse: string | null;
+  message: ImapMessage;
 }
 
 export interface ImapMessageBody extends ImapMessage {
@@ -198,7 +213,7 @@ function beforeDeadline<T>(operation: Promise<T>, timeout: number): Promise<T> {
 }
 
 export function createMailTransport(openSocket: SmtpConnect = connect, {
-  operationTimeout = 15_000, folderTimeout = 6_000, syncTimeout = 20_000,
+  operationTimeout = 15_000, folderTimeout = 6_000, syncTimeout = 20_000, searchFolderTimeout = 12_000,
 } = {}) {
   const transport = createSocketsTransport((address, options) => openSocket(address, {
     secureTransport: options?.secureTransport ?? 'off',
@@ -265,11 +280,14 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     return withClient(account.imap, (client) => withSelectedMailbox(client, mailbox, options, (selected) => task(client, selected)), timeout);
   }
 
-  async function readFolders(client: ImapFlow): Promise<ImapFolder[]> {
+  async function readFolders(client: ImapFlow, includeServerRoles = false): Promise<ImapFolder[]> {
     return (await client.list())
       .filter(({ flags }) => !flags.has('\\Noselect') && !flags.has('\\NonExistent'))
-      .map(({ path, name, specialUse, delimiter }) => ({
-        path, name, specialUse: specialUse ?? null, delimiter: delimiter || null,
+      .map(({ path, name, specialUse, delimiter, flags }) => ({
+        path, name, delimiter: delimiter || null,
+        specialUse: specialUse ?? (includeServerRoles
+          ? ['\\All', '\\Archive', '\\Drafts', '\\Junk', '\\Sent', '\\Trash'].find((role) => flags.has(role)) ?? null
+          : null),
       }));
   }
 
@@ -306,6 +324,82 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
 
   function listMessages(account: MailAccount, mailbox: string, limit: number): Promise<ImapWindow> {
     return withClient(account.imap, (client) => readWindow(client, mailbox, limit));
+  }
+
+  async function searchMailbox(client: ImapFlow, folder: ImapFolder, terms: readonly string[], limit: number, position?: ImapSearchPosition) {
+    return withSelectedMailbox(client, folder.path, { readOnly: true, uidValidity: position?.uidValidity }, async (selected) => {
+      if (selected.exists === 0) return { hits: [] };
+      const uidValidity = selected.uidValidity.toString();
+      const uid = position?.beforeUid === undefined ? undefined : `1:${position.beforeUid - 1}`;
+      // SearchObject compiles nested OR and NOT. Apply an AND to the TEXT
+      // terms through De Morgan's law so distinct fields can match.
+      const match = terms.length === 1 ? { text: terms[0] }
+        : { not: { or: terms.map((text) => ({ not: { text } })) } };
+      const matches = await client.search({ ...match, ...(uid ? { uid } : {}) }, { uid: true });
+      if (!Array.isArray(matches)) throw new MailTransportError('mail_unavailable');
+      if (!matches.length) return { hits: [] };
+      const uids = matches.sort((a, b) => b - a).slice(0, limit);
+      const records = await client.fetchAll(uids.join(','), MESSAGE_QUERY, { uid: true });
+      if (!client.mailbox || client.mailbox.path !== selected.path) throw new MailTransportError('mail_unavailable');
+      if (client.mailbox.uidValidity.toString() !== uidValidity) throw new MailTransportError('mailbox_changed');
+      const hits = records.map<ImapSearchHit>((record) => ({
+        mailbox: folder.path, uidValidity, specialUse: folder.specialUse, message: envelope(record),
+      }));
+      const next = matches.length > uids.length ? { mailbox: folder.path, uidValidity, beforeUid: uids.at(-1)! } : undefined;
+      return { hits, next };
+    });
+  }
+
+  function searchMessages(account: MailAccount, query: string, limit: number, position?: ImapSearchPosition) {
+    const terms = mailSearchTerms(query);
+    if (!terms.length) return Promise.resolve({ hits: [], next: undefined, incomplete: undefined });
+    const deadline = Date.now() + syncTimeout;
+    return withClient(account.imap, async (client) => {
+      const folders = await readFolders(client, true);
+      const allMail = client.capabilities.has('X-GM-EXT-1')
+        ? folders.find(({ specialUse }) => specialUse === '\\All') : undefined;
+      const ordered = allMail
+        ? [...folders.filter(({ path }) => path === 'INBOX'), allMail,
+          ...folders.filter(({ specialUse }) => ['\\Junk', '\\Trash', '\\Drafts'].includes(specialUse ?? ''))]
+        : folders.sort((a, b) => Number(b.path === 'INBOX') - Number(a.path === 'INBOX') || a.path.localeCompare(b.path));
+      const start = position ? ordered.findIndex(({ path }) => path === position.mailbox) : 0;
+      if (start < 0) throw new MailTransportError('mailbox_changed');
+      const hits: ImapSearchHit[] = [];
+      let incomplete = position?.incomplete === true;
+      let next: ImapSearchPosition | undefined;
+      for (let i = start; i < ordered.length; i++) {
+        const folder = ordered[i];
+        const resume = i === start ? position : undefined;
+        const remaining = deadline - Date.now() - 250;
+        if (remaining <= 0 && i === start) throw new MailTransportError('mail_timeout');
+        if (remaining <= 0 || hits.length >= limit) {
+          next = resume ?? { mailbox: folder.path };
+          break;
+        }
+        try {
+          const page = await beforeDeadline(
+            searchMailbox(client, folder, terms, limit - hits.length, resume),
+            Math.min(remaining, searchFolderTimeout),
+          );
+          hits.push(...page.hits);
+          if (page.next) {
+            next = page.next;
+            break;
+          }
+        } catch (error) {
+          incomplete = true;
+          if (!client.usable || (error instanceof MailTransportError && error.code === 'mail_timeout')) {
+            if (ordered[i + 1]) next = { mailbox: ordered[i + 1].path };
+            break;
+          }
+        }
+      }
+      return {
+        hits: hits.sort((a, b) => b.message.receivedAt.localeCompare(a.message.receivedAt) || b.message.uid - a.message.uid),
+        ...(next ? { next: { ...next, incomplete } } : {}),
+        ...(incomplete ? { incomplete: true } : {}),
+      };
+    }, syncTimeout);
   }
 
   async function listMailboxWindows(account: MailAccount, limit: number, maxFolders = 8, resumeAt = 0) {
@@ -699,9 +793,9 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     }
   }
 
-  return { listMailboxes, verifyImapAccount, listMessages, listMailboxWindows, readMessage, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch };
+  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch };
 }
 
 export const {
-  listMailboxes, verifyImapAccount, listMessages, listMailboxWindows, readMessage, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch,
+  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch,
 } = createMailTransport();

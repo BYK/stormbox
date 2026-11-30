@@ -10,6 +10,9 @@ const hooks = registerHooks({
         shortCircuit: true,
       };
     }
+    if (specifier === '../../../src/utils/mail-search-query') {
+      return nextResolve(`${specifier}.ts`, context);
+    }
     if (specifier === './keywords' && context.parentURL?.endsWith('/src/mail-transport.ts')) {
       return nextResolve('./keywords.ts', context);
     }
@@ -212,6 +215,131 @@ function makeImapSocket({
   }
   return { connect, calls, sockets, connections: () => connections };
 }
+
+function makeSearchSocket(folders, { gmail = false } = {}) {
+  const calls = [];
+  const capability = `IMAP4rev1 UIDPLUS${gmail ? ' X-GM-EXT-1' : ''}`;
+  function connect() {
+    let folder;
+    return scriptedSocket(`* OK [CAPABILITY ${capability}] fixture ready\r\n`, (line, emit) => {
+      const [, tag, command] = /^(\S+) (.*)$/.exec(line);
+      calls.push(command);
+      const ok = () => emit(`${tag} OK\r\n`);
+      if (command === 'CAPABILITY') {
+        emit(`* CAPABILITY ${capability}\r\n`);
+      } else if (command === 'LIST "" ""') {
+        emit('* LIST (\\Noselect) "/" ""\r\n');
+      } else if (command.startsWith('LIST ')) {
+        for (const { path, specialUse = '', noselect = false } of folders) {
+          emit(`* LIST (${noselect ? '\\Noselect' : '\\HasNoChildren'}${specialUse ? ' ' + specialUse : ''}) "/" ${JSON.stringify(path)}\r\n`);
+        }
+      } else if (/^EXAMINE /.test(command)) {
+        const path = command.slice('EXAMINE '.length);
+        folder = folders.find((item) => item.path === (path.startsWith('"') ? JSON.parse(path) : path));
+        emit(`* ${folder.uids.length ? 10_000 : 0} EXISTS\r\n* OK [UIDVALIDITY ${folder.uidValidity ?? 7}] fixture\r\n`);
+      } else if (command.startsWith('UID SEARCH ')) {
+        if (folder.stall) return;
+        const before = Number(/ UID 1:(\d+)/.exec(command)?.[1] ?? Infinity);
+        assert.match(command, /\bTEXT\b/);
+        emit(`* SEARCH${folder.uids.filter((uid) => uid <= before).map((uid) => ` ${uid}`).join('')}\r\n`);
+      } else if (command.startsWith('UID FETCH ')) {
+        const [, requested] = /^UID FETCH ([\d,:]+) /.exec(command);
+        for (const [index, uid] of folder.uids.entries()) {
+          const included = requested.split(',').some((item) => {
+            const [low, high = low] = item.split(':').map(Number);
+            return uid >= low && uid <= high;
+          });
+          if (included) {
+            emit(`* ${index + 1} FETCH (UID ${uid} FLAGS (\\Seen) INTERNALDATE "20-Nov-2026 00:00:00 +0000" RFC822.SIZE 20)\r\n`);
+          }
+        }
+      }
+      ok();
+    });
+  }
+  return { connect, calls };
+}
+
+test('searches beyond cached windows and pages each mailbox with its UID validity', async () => {
+  const fixture = makeSearchSocket([
+    { path: 'Archive', specialUse: '\\Archive', uidValidity: 19, uids: [78, 130] },
+    { path: 'Projects', uids: [7] },
+    { path: 'INBOX', uids: [4, 90, 4999] },
+    { path: 'Parent', noselect: true, uids: [3] },
+  ]);
+  const transport = createMailTransport(fixture.connect);
+  const found = [];
+  let next;
+  for (let index = 0; index < 3; index++) {
+    const page = await transport.searchMessages(account, '"invoice reference"', 2, next);
+    found.push(...page.hits.map(({ mailbox, uidValidity, specialUse, message }) => [mailbox, uidValidity, specialUse, message.uid]));
+    next = page.next;
+    assert.equal(page.incomplete, undefined);
+  }
+  assert.equal(next, undefined);
+  assert.deepEqual(found, [
+    ['INBOX', '7', '\\Inbox', 4999], ['INBOX', '7', '\\Inbox', 90], ['Archive', '19', '\\Archive', 130],
+    ['INBOX', '7', '\\Inbox', 4], ['Archive', '19', '\\Archive', 78], ['Projects', '7', null, 7],
+  ]);
+  assert.ok(fixture.calls.some((call) => /UID SEARCH .*TEXT "invoice reference".*UID 1:89/.test(call)));
+  assert.ok(fixture.calls.every((call) => !/^FETCH |EXAMINE Parent/.test(call)));
+});
+
+test('requires each unquoted search term within one server search', async () => {
+  const fixture = makeSearchSocket([{ path: 'INBOX', uids: [4999] }]);
+  const transport = createMailTransport(fixture.connect);
+  const page = await transport.searchMessages(account, 'Alice report', 2);
+  assert.equal(page.hits.length, 1);
+  const command = fixture.calls.find((call) => /UID SEARCH/.test(call));
+  assert.match(command, /NOT.*OR.*NOT TEXT Alice.*NOT TEXT report/i);
+});
+
+test('uses Gmail Inbox for actionable hits, then All Mail and Trash without repeating custom labels', async () => {
+  const folders = [
+    { path: '[Gmail]/All Mail', specialUse: '\\All', uids: [200, 300] },
+    { path: '[Gmail]/Trash', specialUse: '\\Trash', uids: [23] },
+    { path: 'INBOX', uids: [52] },
+    { path: 'Custom label', uids: [19] },
+  ];
+  const fixture = makeSearchSocket(folders, { gmail: true });
+  const transport = createMailTransport(fixture.connect);
+  const page = await transport.searchMessages(account, 'invoice', 20);
+  assert.deepEqual(page.hits.map(({ mailbox }) => mailbox), ['[Gmail]/All Mail', '[Gmail]/All Mail', 'INBOX', '[Gmail]/Trash']);
+  assert.ok(fixture.calls.every((call) => !/EXAMINE "Custom label"/.test(call)));
+  const selected = fixture.calls.filter((call) => /EXAMINE/.test(call));
+  assert.match(selected[0], /EXAMINE INBOX/i);
+
+  const fallback = makeSearchSocket(folders.slice(1), { gmail: true });
+  const withoutAllMail = await createMailTransport(fallback.connect).searchMessages(account, 'invoice', 20);
+  assert.equal(withoutAllMail.hits.length, 3);
+});
+
+test('reports a stalled mailbox and resumes the other folders on a fresh connection', async () => {
+  const fixture = makeSearchSocket([
+    { path: 'Archive', uids: [245] },
+    { path: 'INBOX', uids: [15], stall: true },
+  ]);
+  const transport = createMailTransport(fixture.connect, { searchFolderTimeout: 100 });
+  const partial = await transport.searchMessages(account, 'invoice', 5);
+  assert.deepEqual(partial, { hits: [], next: { mailbox: 'Archive', incomplete: true }, incomplete: true });
+  const completed = await transport.searchMessages(account, 'invoice', 5, partial.next);
+  assert.deepEqual(completed.hits.map(({ message }) => message.uid), [245]);
+  assert.equal(completed.incomplete, true);
+  assert.equal(completed.next, undefined);
+});
+
+test('does not apply a search cursor to a mailbox with new UID validity', async () => {
+  const inbox = { path: 'INBOX', uids: [12, 18], uidValidity: 7 };
+  const fixture = makeSearchSocket([inbox, { path: 'Archive', uids: [23] }]);
+  const transport = createMailTransport(fixture.connect);
+  const first = await transport.searchMessages(account, 'invoice', 1);
+  assert.equal(first.next.uidValidity, '7');
+  inbox.uidValidity = 8;
+  const resumed = await transport.searchMessages(account, 'invoice', 1, first.next);
+  assert.deepEqual(resumed.hits.map(({ mailbox, message }) => [mailbox, message.uid]), [['Archive', 23]]);
+  assert.equal(resumed.incomplete, true);
+  assert.ok(fixture.calls.every((call) => !/UID SEARCH .*UID 1:17/.test(call)));
+});
 
 test('lists and reads multiple IMAP windows over one TLS connection', async () => {
   const fixture = makeImapSocket();

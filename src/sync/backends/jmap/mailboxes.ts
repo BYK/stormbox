@@ -16,7 +16,7 @@ import { JMAP_CAPS } from './transport';
 import { callJmap, pickResponse, requireResponse } from './invoke';
 import { maxObjectsInGet } from './limits';
 
-const MAILBOX_PROPERTIES = [
+export const MAILBOX_PROPERTIES = [
   'id', 'name', 'parentId', 'role', 'sortOrder',
   'totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads',
   'myRights', 'isSubscribed',
@@ -338,7 +338,7 @@ function mergeMailbox(mailboxes, mailbox) {
   return next;
 }
 
-async function persistMailboxes({ account, mailboxes, handlers }) {
+export async function persistMailboxes({ account, mailboxes, handlers }) {
   // First pass: upsert every mailbox row. JMAP gives us the remote parent
   // id (a string); the schema's parent_id column is the local integer id,
   // which we resolve in a second pass once every row exists.

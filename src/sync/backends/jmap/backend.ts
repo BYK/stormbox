@@ -62,6 +62,7 @@ import { bytesToBase64 } from '../../../utils/inline-images';
 import { addressKey } from '../../../utils/address-key';
 import { createContactUid } from '../../../utils/contact-uid';
 import { getMailRules } from './sieve';
+import { searchJmapMail } from './search';
 
 const SUBSCRIBED_TYPES = [
   'Mailbox',
@@ -806,6 +807,13 @@ export class JmapBackend {
     } finally {
       this._foregroundFolderWindowCount = Math.max(0, this._foregroundFolderWindowCount - 1);
     }
+  }
+
+  searchMail(accountId: number, query: string, position: number, signal?: AbortSignal) {
+    return searchJmapMail({
+      transport: this.transport, account: this._accountForLocalId(accountId), handlers: this.handlers,
+      query, position, signal,
+    });
   }
 
   /**

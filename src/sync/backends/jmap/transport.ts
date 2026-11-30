@@ -931,12 +931,12 @@ export class JmapTransport {
    *
    * @param {string[]} using
    * @param {Array<[string, object, string]>} methodCalls
-   * @param {{ signal?: AbortSignal, timeoutMs?: number }} [opts]
+   * @param {{ signal?: AbortSignal, timeoutMs?: number, includeErrorDetail?: boolean }} [opts]
    */
   async request(
     using: string[],
     methodCalls: any[],
-    opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+    opts: { signal?: AbortSignal; timeoutMs?: number; includeErrorDetail?: boolean } = {},
   ) {
     if (!this._session?.apiUrl) {
       await this.fetchSession();
@@ -964,7 +964,7 @@ export class JmapTransport {
         consume: async (response) => {
           wlog.info('jmap-transport', `httpResponse ${summary} status=${response.status}`);
           if (!response.ok) {
-            const detail = await response.text().catch(() => '');
+            const detail = opts.includeErrorDetail === false ? '' : await response.text().catch(() => '');
             throw httpResponseError('JMAP request failed', response, detail);
           }
           return response.json();

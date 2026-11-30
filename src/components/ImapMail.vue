@@ -7,6 +7,7 @@ import { useBulkActionItems } from '../composables/useBulkActionItems';
 import { imapEntry, useImapReader } from '../composables/useImapReader';
 import { useInlineReading } from '../composables/useInlineReading';
 import { useListSelection } from '../composables/useListSelection';
+import { useMailSearch } from '../composables/useMailSearch';
 import { useMailNavigation, type MailListLocation, type MailLocation, type ReaderLocation } from '../composables/useMailNavigation';
 import { useMailListActions, usesGmailLabels, type MailListAction } from '../composables/useMailListActions';
 import { mailSwipeOptions, provideMessageRowSwipe, type MessageSwipeAction } from '../composables/useMessageRowSwipe';
@@ -25,7 +26,7 @@ import { useComposeStore } from '../stores/compose-store';
 import { useImapOptimisticActions } from '../stores/imap-optimistic-actions-store';
 import { useMailActionFeedbackStore } from '../stores/mail-action-feedback-store';
 import { useMailStore } from '../stores/mail-store';
-import { GOOGLE_IMAP_RESULTS, GOOGLE_IMAP_RETURN_SPACE, type GoogleImapResult, type RelayFolder } from '../sync/backends/imap/attention-relay';
+import { GOOGLE_IMAP_RESULTS, GOOGLE_IMAP_RETURN_SPACE, type GoogleImapResult, type RelayFolder, type RelayMessage } from '../sync/backends/imap/attention-relay';
 import type { FolderRow, MessageRow } from '../types/db';
 import { folderCapabilities } from '../utils/folder-capabilities';
 import { folderCompare, folderPresentation } from '../utils/folder-presentation';
@@ -86,7 +87,30 @@ provideSenderAvatars();
 const { close: closeSwipe } = provideMessageRowSwipe();
 const navigation = useMailNavigation();
 const pendingReader = shallowRef<ReaderLocation>();
+const searchRepository = shallowRef<Repository>();
+const searchLocation = computed(() => {
+  const target = navigation?.current.value;
+  return target?.space === 'mail' && target.list.kind === 'search' ? target.list : undefined;
+});
+const searchQuery = computed(() => searchLocation.value?.query ?? '');
 const cache = shallowRef<AttentionCache>({ paired: false, accounts: [], states: {} });
+const searchSources = computed(() => [
+  { kind: 'jmap' as const, id: props.ownerId,
+    label: mailStore.accounts.find(({ id }) => id === props.ownerId)?.primary_email ?? authStore.username ?? 'Thundermail' },
+  ...mailStore.accounts.filter(({ id }) => id !== props.ownerId)
+    .map(({ id, primary_email, display_name }) => ({ kind: 'jmap' as const, id, label: primary_email || display_name || 'Shared mail' })),
+  ...cache.value.accounts.map(({ relay_id: id, address: label }) => ({ kind: 'imap' as const, id, label })),
+]);
+const canSyncJmap = computed(() => online.value && !authStore.isOfflineSession);
+const mailSearch = useMailSearch(props.ownerId, searchQuery, searchRepository, searchSources, canSyncJmap, () => {
+  const checkpoint = imapActions.cacheCheckpoint();
+  return (locations) => {
+    const folders = new Map(locations.map(({ accountId, mailbox }) => [JSON.stringify([accountId, mailbox]), { accountId, mailbox }]));
+    for (const { accountId, mailbox } of folders.values()) {
+      imapActions.reconcileCache(props.ownerId, checkpoint, mailbox, accountId);
+    }
+  };
+});
 const managing = ref(false);
 const googleResult = ref<GoogleImapResult>();
 const selected = shallowRef<{ accountId: string; path: string }>();
@@ -172,11 +196,12 @@ const connectedAccounts = computed(() => cache.value.accounts.map((entry) => ({
 })));
 
 const account = computed(() => cache.value.accounts.find(({ relay_id }) => relay_id === selected.value?.accountId));
-const active = computed(() => unified.value || threadedFolder.value != null || (selected.value != null && account.value != null));
+const active = computed(() => Boolean(searchLocation.value) || unified.value || threadedFolder.value != null || (selected.value != null && account.value != null));
 const isInbox = computed(() => selected.value?.path === 'INBOX');
 const folder = computed(() => account.value && folders(account.value).find(({ path }) => path === selected.value?.path));
-const role = computed(() => unified.value ? 'inbox' : threadedFolder.value?.role ?? (folder.value && folderRole(folder.value)));
+const role = computed(() => searchLocation.value ? null : unified.value ? 'inbox' : threadedFolder.value?.role ?? (folder.value && folderRole(folder.value)));
 const loading = computed(() => {
+  if (searchLocation.value) return mailSearch.loading.value;
   if (unified.value) return inboxLoading.value || jmapLoading.value;
   return threadedFolder.value ? jmapLoading.value : isInbox.value ? inboxLoading.value : folderLoading.value;
 });
@@ -184,10 +209,37 @@ const syncedAt = computed(() => isInbox.value ? account.value?.last_synced_at : 
 const total = computed(() => isInbox.value ? account.value?.total_messages : folderWindow.value?.total);
 const syncError = computed(() => isInbox.value ? account.value?.sync_error : folderError.value);
 const visibleSyncError = computed(() => {
+  if (searchLocation.value) return mailSearch.problems.value.length
+    ? `Couldn’t fully search ${mailSearch.problems.value.join(', ')}. Showing available results.` : '';
   if (unified.value) return jmapError.value || accountError.value;
   return threadedFolder.value ? jmapError.value : syncError.value || accountError.value;
 });
 const imapEntries = computed(() => {
+  if (searchLocation.value) {
+    const byFolder = new Map<string, { source: CachedImapAccount; mailbox: string; uidValidity: string; rows: RelayMessage[] }>();
+    for (const { accountId, mailbox, uidValidity, message } of mailSearch.imap.value) {
+      const source = cache.value.accounts.find(({ relay_id }) => relay_id === accountId);
+      if (!source) continue;
+      const key = JSON.stringify([accountId, mailbox, uidValidity]);
+      const group = byFolder.get(key) ?? { source, mailbox, uidValidity, rows: [] };
+      group.rows.push(message);
+      byFolder.set(key, group);
+    }
+    const messages = [...byFolder.values()].flatMap(({ source, mailbox, uidValidity, rows }) =>
+      imapActions.projectFolder(props.ownerId, source.relay_id, mailbox, uidValidity, rows)
+        .map((row) => imapEntry(source, mailbox, uidValidity, row)));
+    const deduplicated = new Map<string, typeof messages[number]>();
+    const readingId = activeMessageKey.value?.startsWith('imap:') ? activeMessageKey.value.slice(5) : undefined;
+    for (const entry of messages) {
+      const key = entry.row.messageId ? JSON.stringify([entry.account.relay_id, entry.row.messageId]) : entry.id;
+      const previous = deduplicated.get(key);
+      if (!previous || entry.id === readingId
+        || (previous.id !== readingId && entry.location.mailbox === inbox.path)) {
+        deduplicated.set(key, entry);
+      }
+    }
+    return [...deduplicated.values()];
+  }
   if (unified.value) return cache.value.accounts.flatMap((source) => {
     const uidValidity = source.uid_validity;
     return uidValidity ? (imapInboxes.value.get(source.relay_id) ?? [])
@@ -204,7 +256,7 @@ const imapEntries = computed(() => {
 });
 const projectedJmapMessages = computed(() => {
   const groups = new Map<InboxFolder, MessageRow[]>();
-  for (const { folder, row } of jmapMessages.value) {
+  for (const { folder, row } of (searchLocation.value ? mailSearch.jmap.value : jmapMessages.value)) {
     const rows = groups.get(folder) ?? [];
     rows.push(row);
     groups.set(folder, rows);
@@ -226,8 +278,8 @@ const entries = computed<ThreadEntry[]>(() => [
     inReplyTo: entry.row.inReplyTo ? [entry.row.inReplyTo] : [],
   })),
 ]);
-const showThreads = computed(() => unified.value || threadedFolder.value != null || imapThreaded.value);
-const threads = computed(() => showThreads.value ? groupMailThreads(entries.value) : entries.value.map((newest) => ({
+const showThreads = computed(() => !searchLocation.value && (unified.value || threadedFolder.value != null || imapThreaded.value));
+const threads = computed(() => showThreads.value ? groupMailThreads(entries.value) : [...entries.value].sort((a, b) => searchLocation.value ? b.receivedAt - a.receivedAt : 0).map((newest) => ({
   key: newest.key, newest, previous: [],
 })));
 const entriesByKey = computed(() => new Map(entries.value.map((entry) => [entry.key, entry])));
@@ -240,7 +292,7 @@ const threadByMember = computed(() => new Map(threads.value.flatMap((thread) =>
   threadEntries(thread).map(({ key }) => [key, thread] as const))));
 
 const filteredThreads = computed(() => {
-  const terms = props.search.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = (searchLocation.value ? '' : props.search).toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length && !unreadOnly.value && !starredOnly.value) return threads.value;
   return threads.value.filter((thread) => {
     const members = threadEntries(thread);
@@ -284,11 +336,17 @@ const tagEntries = computed(() => {
 });
 const listActions = useMailListActions(() => props.ownerId, () => repo, refreshLocalImap);
 const reader = useImapReader(() => props.ownerId, () => repo, (id) => imapById.value.get(id), refreshLocalImap);
-const readerProps = computed(() => reader.view.value && {
-  ...reader.view.value,
-  canArchive: role.value !== 'archive' && (!reader.view.value.gmailLabels || role.value === 'inbox'),
-  canJunk: role.value !== 'junk',
-  canTrash: role.value !== 'trash',
+const readerProps = computed(() => {
+  const view = reader.view.value;
+  const entry = reader.current.value;
+  if (!view || !entry) return undefined;
+  const sourceRole = imapEntryRole(entry);
+  return {
+    ...view,
+    canArchive: sourceRole !== 'archive' && (!view.gmailLabels || sourceRole === 'inbox'),
+    canJunk: sourceRole !== 'junk',
+    canTrash: sourceRole !== 'trash',
+  };
 });
 const activeThread = computed(() => activeMessageKey.value ? threadByMember.value.get(activeMessageKey.value) : undefined);
 watch(activeThread, (thread) => {
@@ -334,8 +392,8 @@ const readingInline = computed(() => Boolean(inlineAnchorKey.value && !maximized
 const inlineConversationKey = computed(() => readingInline.value && threadReaderOpen.value ? inlineAnchorKey.value : undefined);
 const sideReading = computed(() => reading.value && !readingInline.value);
 const inlineTarget = computed(() => inlineAnchorKey.value ? inlineTargets.get(inlineAnchorKey.value) : undefined);
-const canCompose = computed(() => unified.value || threadedFolder.value != null || account.value?.can_send === true);
-const heading = computed(() => unified.value ? 'Unified Inbox' : threadedFolder.value?.name ?? folder.value?.name ?? selected.value?.path ?? '');
+const canCompose = computed(() => Boolean(searchLocation.value) || unified.value || threadedFolder.value != null || account.value?.can_send === true);
+const heading = computed(() => searchLocation.value ? 'Search results' : unified.value ? 'Unified Inbox' : threadedFolder.value?.name ?? folder.value?.name ?? selected.value?.path ?? '');
 const jmapFolders = computed<InboxFolder[]>(() => {
   if (threadedFolder.value) {
     const saved = threadedFolder.value;
@@ -346,14 +404,13 @@ const jmapFolders = computed<InboxFolder[]>(() => {
   return found.length ? found : cachedPrimaryInbox.value ? [cachedPrimaryInbox.value] : [];
 });
 const jmapFolderKey = computed(() => jmapFolders.value.map(({ id }) => id).join(','));
-const canSyncJmap = computed(() => online.value && !authStore.isOfflineSession);
 const canShowMore = computed(() => filteredThreads.value.length > visibleThreadLimit.value);
-const canLoadMore = computed(() => canShowMore.value || (canSyncJmap.value
+const canLoadMore = computed(() => canShowMore.value || (searchLocation.value ? mailSearch.canLoadMore.value : canSyncJmap.value
   && jmapFolders.value.some(({ total_emails }) => Number(total_emails) > jmapLimit.value)));
-const folderKey = computed(() => unified.value ? unifiedFolderId : threadedFolder.value?.id
+const folderKey = computed(() => searchLocation.value ? 'search-results' : unified.value ? unifiedFolderId : threadedFolder.value?.id
   ?? (selected.value && JSON.stringify([selected.value.accountId, selected.value.path])) ?? null);
 const totalCount = computed(() => {
-  if (props.search.trim() || unreadOnly.value || starredOnly.value) {
+  if (searchLocation.value || props.search.trim() || unreadOnly.value || starredOnly.value) {
     return filteredThreads.value.reduce((count, thread) => count + thread.previous.length + 1, 0);
   }
   if (unified.value) return jmapFolders.value.reduce((count, row) => count + (row.total_emails ?? 0), 0)
@@ -361,7 +418,11 @@ const totalCount = computed(() => {
   return threadedFolder.value ? (jmapFolders.value[0]?.total_emails ?? entries.value.length)
     : total.value ?? imapEntries.value.length;
 });
-const listStatus = computed(() => [...new Set([
+const listStatus = computed(() => searchLocation.value ? [
+  ...(loading.value ? ['Searching mail…'] : []),
+  ...(!canSyncJmap.value ? ['Offline · downloaded mail only'] : []),
+  ...(visibleSyncError.value ? [visibleSyncError.value] : []),
+] : [...new Set([
   visibleSyncError.value,
   loading.value ? 'Syncing…' : syncedAt.value ? `Last synced ${new Date(syncedAt.value).toLocaleString()}` : '',
   total.value != null && total.value > imapEntries.value.length
@@ -464,14 +525,24 @@ function canFileJmap(entry: Extract<ThreadEntry, { kind: 'jmap' }>, destination:
   return Boolean(target && folderCapabilities(target, props.ownerId).mayAddItems);
 }
 
+function imapEntryRole(entry: ReturnType<typeof imapEntry>) {
+  const mailbox = entry.location.mailbox;
+  if (mailbox.toUpperCase() === 'INBOX') return 'inbox';
+  const source = folders(entry.account).find(({ path }) => path === mailbox);
+  if (source) return folderRole(source);
+  const hit = searchLocation.value && mailSearch.imap.value.find(({ accountId, mailbox: path, uidValidity, message }) =>
+    accountId === entry.location.accountId && path === mailbox && uidValidity === entry.location.uidValidity && message.uid === entry.location.uid);
+  return hit && folderRole({ path: mailbox, name: mailbox, specialUse: hit.specialUse ?? null, delimiter: null }) || role.value;
+}
+
 function canArchiveEntry(entry: ThreadEntry) {
-  if (role.value === 'archive') return false;
-  return entry.kind === 'jmap' ? canFileJmap(entry, 'archive')
-    : !usesGmailLabels(entry) || entry.entry.location.mailbox === inbox.path;
+  if (entry.kind === 'jmap') return canFileJmap(entry, 'archive');
+  const sourceRole = imapEntryRole(entry.entry);
+  return sourceRole !== 'archive' && (!usesGmailLabels(entry) || sourceRole === 'inbox');
 }
 
 function canDeleteEntry(entry: ThreadEntry) {
-  return entry.kind === 'jmap' ? canFileJmap(entry, 'trash') : role.value !== 'trash';
+  return entry.kind === 'jmap' ? canFileJmap(entry, 'trash') : imapEntryRole(entry.entry) !== 'trash';
 }
 
 function toggleImapThreads() {
@@ -483,8 +554,13 @@ function toggleImapThreads() {
 }
 
 function rowContext(entry: ThreadEntry) {
-  if (!unified.value) return undefined;
-  return recipientLabel(entry.row);
+  if (searchLocation.value) {
+    const folderName = entry.kind === 'jmap' ? entry.folder.name : entry.entry.location.mailbox;
+    const address = entry.kind === 'jmap' ? searchSources.value.find(({ kind, id }) => kind === 'jmap' && id === entry.row.account_id)?.label
+      : entry.entry.account.address;
+    return [address, folderName, recipientLabel(entry.row)].filter(Boolean).join(' · ');
+  }
+  return unified.value ? recipientLabel(entry.row) : undefined;
 }
 
 function toggleThread(key: string) {
@@ -523,6 +599,7 @@ async function loadSelectedFolder() {
 }
 
 async function refreshLocalImap() {
+  if (searchLocation.value) mailSearch.refreshCache();
   await Promise.all([loadCache(), loadSelectedFolder()]);
 }
 
@@ -594,7 +671,9 @@ async function refreshJmap() {
 async function loadMore() {
   const revealingCached = canShowMore.value;
   visibleThreadLimit.value += THREAD_PAGE_SIZE;
-  if (revealingCached || !repo || !canSyncJmap.value) return;
+  if (revealingCached || !repo) return;
+  if (searchLocation.value) { mailSearch.loadMore(); return; }
+  if (!canSyncJmap.value) return;
   const offset = jmapLimit.value;
   jmapLimit.value += PAGE_SIZE;
   void loadJmap().catch(reportJmapError);
@@ -673,6 +752,7 @@ function toggleAccount(accountId: string) {
 }
 
 function refreshCurrent() {
+  if (searchLocation.value) { mailSearch.refresh(); return; }
   if (unified.value) {
     void refreshJmap();
     void refreshInboxes();
@@ -737,6 +817,7 @@ function releaseJmapMessage() {
 
 function closeReader() {
   pendingReader.value = undefined;
+  mailSearch.clearReaderPin();
   openedThread.value = undefined;
   lastExpandedMessageKey.value = undefined;
   activeMessageKey.value = undefined;
@@ -758,6 +839,7 @@ function currentList(): MailListLocation | undefined {
   if (unified.value) return { kind: 'unified' };
   if (threadedFolder.value) return { kind: 'threaded', folderId: threadedFolder.value.id };
   if (selected.value) return { kind: 'imap', ...selected.value, threaded: imapThreaded.value };
+  return searchLocation.value;
 }
 
 function recordLocation(open?: ReaderLocation, mode: 'push' | 'replace' | false = 'push') {
@@ -770,6 +852,13 @@ function restoreLocation(target: MailLocation) {
   const { list } = target;
   if (list.kind === 'native') {
     if (active.value) clearFolder(false);
+    return;
+  }
+  if (list.kind === 'search') {
+    closeReader();
+    selection.selectNone();
+    pendingReader.value = target.reader;
+    if (target.reader) void restoreSearchHit(target.reader).catch(() => {});
     return;
   }
   if (list.kind === 'unified') pickUnified(false, false, target.reader?.jmapLimit);
@@ -786,6 +875,21 @@ function restoreLocation(target: MailLocation) {
   closeReader();
   selection.selectNone();
   pendingReader.value = target.reader;
+}
+
+async function restoreSearchHit(target: ReaderLocation) {
+  if (entriesByKey.value.has(target.key)) return;
+  if (target.key.startsWith('jmap:') && target.searchAccountId != null) {
+    const id = Number(target.key.slice(5));
+    if (!Number.isSafeInteger(id)) return;
+    const [hit] = await repo.readJmapSearchHits(target.searchAccountId, [id]);
+    if (hit && pendingReader.value === target && searchLocation.value) mailSearch.pinJmap(hit);
+  } else if (target.key.startsWith('imap:')) {
+    const [accountId, mailbox, uidValidity, uid] = JSON.parse(target.key.slice(5));
+    if (typeof accountId === 'string' && typeof mailbox === 'string' && typeof uidValidity === 'string' && Number.isSafeInteger(uid)) {
+      mailSearch.pinImap({ accountId, mailbox, uidValidity, uid });
+    }
+  }
 }
 
 watch(() => mailStore.folders, () => {
@@ -810,6 +914,16 @@ watch([pendingReader, entriesByKey], ([target, entries]) => {
   const key = target.thread && thread?.previous.length ? `conversation:${thread.key}` : entry.key;
   showRow(entry, key, Boolean(target.thread), null);
   pendingReader.value = undefined;
+});
+
+watch(searchQuery, (next, previous) => {
+  if (!next) {
+    if (!unified.value && !threadedFolder.value && !selected.value) emit('folder-selected', false);
+    return;
+  }
+  if (next !== previous) resetView();
+  if (scroller.value) scroller.value.scrollTop = 0;
+  emit('folder-selected', true);
 });
 
 function resetView() {
@@ -844,7 +958,8 @@ function clearFolder(record = true) {
   rememberView();
   emit('folder-selected', false);
   if (record) void nextTick(() => {
-    if (!active.value && navigation?.current.value?.space === 'mail' && navigation.current.value.list.kind !== 'native') {
+    if ((!active.value || searchLocation.value) && navigation?.current.value?.space === 'mail'
+      && navigation.current.value.list.kind !== 'native') {
       navigation.record({ space: 'mail', list: { kind: 'native', folderId: mailStore.currentFolderId } });
     }
   });
@@ -910,13 +1025,18 @@ function openRow({ entry, nested, key }: ListRow, button: HTMLElement | null) {
   pendingReader.value = undefined;
   const thread = showThreads.value && !nested;
   showRow(entry, key, thread, button);
-  recordLocation({ key: entry.key, thread, ...(entry.kind === 'jmap' && { jmapLimit: jmapLimit.value }) });
+  recordLocation({ key: entry.key, thread, ...(entry.kind === 'jmap'
+    && (searchLocation.value ? { searchAccountId: entry.row.account_id } : { jmapLimit: jmapLimit.value })) });
 }
 
 function showRow(entry: ThreadEntry, key: string, thread: boolean, button: HTMLElement | null) {
   focusedId.value = key;
   lastExpandedMessageKey.value = undefined;
   openedThread.value = thread ? threadByMember.value.get(entry.key) : undefined;
+  if (searchLocation.value) {
+    if (entry.kind === 'jmap') mailSearch.pinJmap(mailSearch.jmap.value.find(({ row }) => row.id === entry.row.id));
+    else mailSearch.pinImap(entry.entry.location);
+  }
   showMessage(entry);
   openingButton = button;
   if (singlePane.value && !inlineReading.value) void nextTick(() => readerPane.value?.focus({ preventScroll: true }));
@@ -967,7 +1087,7 @@ watch(reading, (next) => {
 watch(maximized, (value) => emit('maximized', value));
 
 function startCompose() {
-  if (unified.value || threadedFolder.value) {
+  if (searchLocation.value || unified.value || threadedFolder.value) {
     composeStore.open();
     return;
   }
@@ -1081,7 +1201,11 @@ onMounted(async () => {
   try {
     repo = await getRepositoryAsync();
     if (!mounted) return;
+    searchRepository.value = repo;
     unsubscribe = repo.subscribe((tables) => {
+      if (searchLocation.value && tables.some((table) => [TABLE_FAMILIES.ATTENTION, TABLE_FAMILIES.MESSAGES, TABLE_FAMILIES.FOLDERS].includes(table))) {
+        mailSearch.refreshCache();
+      }
       if (tables.includes(TABLE_FAMILIES.IMAP_MUTATIONS)) scheduleMoveRefresh();
       if (tables.includes(TABLE_FAMILIES.ATTENTION)) {
         void Promise.all([loadCache(), loadSelectedFolder()]).catch((cause) => { accountError.value = errorMessage(cause); });
@@ -1093,6 +1217,9 @@ onMounted(async () => {
     unsubscribePush = onWebPushRefresh(onVisible);
     const target = navigation?.restored.value;
     if (target?.space === 'mail') restoreLocation(target);
+    if (searchLocation.value) {
+      emit('folder-selected', true);
+    }
     else if (!viewChosen && (new URL(window.location.href).searchParams.get('view') === 'unified'
       || savedView()?.kind === 'unified')) pickUnified(false, 'replace');
     await loadCache().catch((cause) => { accountError.value = errorMessage(cause); });
@@ -1134,7 +1261,7 @@ onBeforeUnmount(() => {
   window.clearInterval(heartbeat);
 });
 
-defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
+defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSearch: mailSearch.startServers });
 </script>
 
 <template>
@@ -1231,12 +1358,14 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
             </template>
           </MessageListRow>
         </ul>
-        <p v-else-if="entries.length || !loading" class="imap-mail__empty">
-          {{ search.trim() || unreadOnly || starredOnly ? 'No matches in downloaded messages.'
+        <p v-else-if="searchLocation || entries.length || !loading" class="imap-mail__empty">
+          {{ searchLocation ? (loading ? 'Searching mail…' : !canSyncJmap ? 'No matches in downloaded mail.'
+            : visibleSyncError ? 'No matches from the accounts that responded.' : 'No matching messages.')
+            : search.trim() || unreadOnly || starredOnly ? 'No matches in downloaded messages.'
             : !online ? 'No downloaded mail.' : selected && isInbox && !syncedAt && !syncError ? 'Waiting for first sync.' : 'This folder is empty.' }}
         </p>
         <button v-if="canLoadMore || jmapLoadingOlder" type="button" class="imap-mail__more"
-          :disabled="jmapLoadingOlder && !canShowMore" @click="loadMore">{{ jmapLoadingOlder ? 'Loading older mail…' : 'Load older mail' }}</button>
+          :disabled="(jmapLoadingOlder || (searchLocation && loading)) && !canShowMore" @click="loadMore">{{ searchLocation ? 'Load more results' : jmapLoadingOlder ? 'Loading older mail…' : 'Load older mail' }}</button>
       </div>
     </div>
     <Teleport v-if="reading" :to="inlineTarget" :disabled="!readingInline || !inlineTarget">

@@ -613,7 +613,7 @@ function addressesFromEmail(email) {
   return out;
 }
 
-function emailToRecord(email) {
+export function emailToRecord(email) {
   const keywords = Object.keys(email.keywords ?? {}).filter((k) => email.keywords[k]);
   return {
     remoteId: email.id,

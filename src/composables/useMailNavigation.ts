@@ -1,18 +1,24 @@
 import { inject, onBeforeUnmount, onMounted, provide, shallowRef, type InjectionKey } from 'vue';
 
 export type AppSpace = 'mail' | 'attention' | 'contacts';
-export type MailListLocation =
+export type FolderListLocation =
   | { kind: 'native'; folderId: number | null }
   | { kind: 'threaded'; folderId: number }
   | { kind: 'unified' }
   | { kind: 'imap'; accountId: string; path: string; threaded?: boolean };
-export type ReaderLocation = { key: string; thread?: boolean; folderId?: number; columnId?: string; jmapLimit?: number };
+export type SearchListLocation = {
+  kind: 'search';
+  query: string;
+  returnTo: { space: 'mail'; list: FolderListLocation } | { space: 'attention'; filter?: AttentionFilter };
+};
+export type MailListLocation = FolderListLocation | SearchListLocation;
+export type ReaderLocation = { key: string; thread?: boolean; folderId?: number; columnId?: string; jmapLimit?: number; searchAccountId?: number };
 export type AttentionFilter = 'attention' | 'updates' | 'handled';
 export type MailLocation = { space: 'mail'; list: MailListLocation; reader?: ReaderLocation };
 export type AttentionLocation = { space: 'attention'; filter?: AttentionFilter; reader?: ReaderLocation };
 export type AppLocation = MailLocation | AttentionLocation | { space: 'contacts'; reader?: never };
 
-type Entry = { owner: number; index: number; readerDepth: number; location: AppLocation };
+type Entry = { owner: number; index: number; readerDepth: number; searchDepth?: number; location: AppLocation };
 const STATE_KEY = 'stormboxNavigation';
 const context: InjectionKey<ReturnType<typeof createMailNavigation>> = Symbol('mail-navigation');
 
@@ -76,6 +82,9 @@ function createMailNavigation(owner: () => number | null, onRestore: (target: Ap
       owner: id,
       index: (previous?.index ?? 0) + Number(push),
       readerDepth: target.reader ? (previous?.readerDepth ?? 0) + Number(push) : 0,
+      ...(target.space === 'mail' && target.list.kind === 'search' && {
+        searchDepth: (previous?.searchDepth ?? 0) + Number(push),
+      }),
       location: target,
     };
     current.value = target;
@@ -88,6 +97,20 @@ function createMailNavigation(owner: () => number | null, onRestore: (target: Ap
     if (!entry?.location.reader || entry.owner !== owner() || entry.readerDepth === 0) return false;
     closing = true;
     history.go(-entry.readerDepth);
+    return true;
+  }
+
+  function closeSearch() {
+    const target = entry?.location;
+    if (!target || target.space !== 'mail' || target.list.kind !== 'search') return false;
+    if (closing) return true;
+    if (entry?.searchDepth) {
+      closing = true;
+      history.go(-entry.searchDepth);
+    } else {
+      record(target.list.returnTo, 'replace');
+      restore(target.list.returnTo);
+    }
     return true;
   }
 
@@ -133,7 +156,7 @@ function createMailNavigation(owner: () => number | null, onRestore: (target: Ap
     window.removeEventListener('popstate', pop);
     reset();
   });
-  return { current, restored, initialize, record, visit, closeReader, reset };
+  return { current, restored, initialize, record, visit, closeReader, closeSearch, reset };
 }
 
 export function provideMailNavigation(...args: Parameters<typeof createMailNavigation>) {

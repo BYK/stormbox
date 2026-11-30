@@ -1,12 +1,15 @@
 import { MUTATION_TYPE } from '../constants/states';
 import { MAIL_UNDO_MS } from '../constants/mail-actions';
 import {
-  AttentionRelay, AttentionRelayError, isTransientImapError, type AttentionImapDraft, type ImapAttentionAction, type ImapMessageLocation,
+  AttentionRelay, AttentionRelayError, isTransientImapError, type AttentionImapDraft, type ImapAttentionAction, type ImapMessageLocation, type ImapSearchPage,
   type RelayAccount, type RelayAccountInput, type RelayAccountSettings, type RelayFolder, type RelayMessage, type RelayMessageBody, type RelayWindow,
 } from '../sync/backends/imap/attention-relay';
 import { describeImapAction, isImapMove, projectImapAction } from '../sync/backends/imap/project-action';
 import type { BundleState } from '../triage/smart-sort';
 import { equalBundleStates, matchingBundleStates, type BundleStates } from '../triage/bundle-state-edits';
+import { mailSearchTerms } from '../utils/mail-search-query';
+import { IMAP_SEARCH_LOCATION, readImapSearchHits, saveImapSearchHits } from './imap-search-cache';
+import type { RpcHandlerContext } from './rpc-dispatch';
 import type { Engine } from './engine';
 import { DB_RPC, TABLE_FAMILIES } from './protocol';
 
@@ -318,12 +321,13 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
   }
 
   async function downloadBody(location: ImapMessageLocation, key: BodyKey, version: number, read: BodyRead) {
-    const [ownerId, accountId, mailbox, , uid] = key;
+    const [ownerId, accountId, mailbox] = key;
     const cached = await readCachedBody(key, !read.background);
     if (cached?.html != null) return cached;
     const snapshot = await engine.get(
       `SELECT 1 FROM ${folderTable(mailbox)} WHERE owner_account_id = ?
-       AND relay_id = ? AND mailbox = ? AND uid_validity = ?`, key.slice(0, 4),
+       AND relay_id = ? AND mailbox = ? AND uid_validity = ?
+       UNION ALL SELECT 1 FROM imap_search_messages WHERE ${IMAP_SEARCH_LOCATION} LIMIT 1`, [...key.slice(0, 4), ...key],
     );
     if (!snapshot || !await isPaired(ownerId)) {
       throw new Error('Refresh this folder before opening the message.');
@@ -342,13 +346,16 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       const result = await tx.run(
         `INSERT INTO attention_imap_bodies
            (owner_account_id, relay_id, mailbox, uid_validity, uid, body_text, body_html, cached_at)
-         SELECT ?, relay_id, mailbox, uid_validity, ?, ?, ?, ? FROM ${folderTable(mailbox)}
-         WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?
-           AND EXISTS (SELECT 1 FROM json_each(messages_json) WHERE json_extract(value, '$.uid') = ?)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (
+           SELECT 1 FROM ${folderTable(mailbox)} WHERE owner_account_id = ? AND relay_id = ?
+             AND mailbox = ? AND uid_validity = ?
+             AND EXISTS (SELECT 1 FROM json_each(messages_json) WHERE json_extract(value, '$.uid') = ?)
+         ) OR EXISTS (SELECT 1 FROM imap_search_messages WHERE ${IMAP_SEARCH_LOCATION})
          ON CONFLICT (owner_account_id, relay_id, mailbox, uid_validity, uid) DO UPDATE SET
            body_text = excluded.body_text, body_html = excluded.body_html, cached_at = excluded.cached_at
          WHERE attention_imap_bodies.body_html IS NULL`,
-        [ownerId, uid, body.text, body.html, read.background ? read.priority ?? 0 : Date.now(), ...key],
+        [...key, body.text, body.html, read.background ? read.priority ?? 0 : Date.now(), ...key, ...key],
       );
       if (!read.background && result.changes > 0) await pruneBodies(tx, ownerId, accountId);
       return result.changes > 0;
@@ -358,7 +365,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       const current = await engine.get(
         `SELECT 1 FROM ${folderTable(mailbox)} WHERE owner_account_id = ?
          AND relay_id = ? AND mailbox = ? AND uid_validity = ?
-         AND EXISTS (SELECT 1 FROM json_each(messages_json) WHERE json_extract(value, '$.uid') = ?)`, key,
+         AND EXISTS (SELECT 1 FROM json_each(messages_json) WHERE json_extract(value, '$.uid') = ?)
+         UNION ALL SELECT 1 FROM imap_search_messages WHERE ${IMAP_SEARCH_LOCATION} LIMIT 1`, [...key, ...key],
       );
       return current ? await readCachedBody(key) ?? body : null;
     }
@@ -502,6 +510,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
         `DELETE FROM attention_imap_bodies WHERE owner_account_id = ? AND relay_id = ?
          AND mailbox = ? AND uid_validity IS NOT ?`, [...identity, mailbox, uidValidity],
       );
+      await tx.run(`DELETE FROM imap_search_messages WHERE owner_account_id = ? AND relay_id = ?
+        AND mailbox = ? AND uid_validity IS NOT ?`, [...identity, mailbox, uidValidity]);
       return true;
     });
     if (saved) await resumeImapActions(ownerId, accountId, true);
@@ -630,6 +640,35 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     broadcaster.touch(TABLE_FAMILIES.ATTENTION);
   }
 
+  async function searchImap(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal): Promise<ImapSearchPage> {
+    if (!mailSearchTerms(query).length) return { hits: [] };
+    const version = settingsVersion(ownerId);
+    await requirePairing(ownerId);
+    const account = await engine.get(
+      'SELECT 1 FROM attention_imap_accounts WHERE owner_account_id = ? AND relay_id = ?', [ownerId, accountId],
+    );
+    if (!account) throw new Error('This IMAP account is no longer connected.');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      signal?.throwIfAborted();
+      const result = await trackMailboxActivity(ownerId, accountId, false, async (canPublish) => {
+        const page = await relay.search(accountId, query, cursor, signal);
+        signal?.throwIfAborted();
+        if (version !== settingsVersion(ownerId)) return { hits: [] };
+        if (!canPublish()) return;
+        const saved = await engine.transaction(async (tx) => {
+          if (version !== settingsVersion(ownerId) || signal?.aborted || !canPublish()) return false;
+          if (page.hits.length) await saveImapSearchHits(tx, ownerId, accountId, page.hits);
+          return true;
+        });
+        return saved && canPublish() ? page : undefined;
+      });
+      signal?.throwIfAborted();
+      if (version !== settingsVersion(ownerId)) return { hits: [] };
+      if (result) return result;
+    }
+    throw new Error('Mail changed while searching. Refresh the search for current results.');
+  }
+
   async function getFolder(ownerId: number, accountId: string, mailbox: string): Promise<CachedImapFolder | null> {
     return engine.transaction(async (tx) => {
       const account = await tx.get(`SELECT messages_json, uid_validity, total_messages, cached_at FROM imap_folder_windows
@@ -674,6 +713,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
           total_messages = excluded.total_messages, cached_at = excluded.cached_at`,
       [mailbox, uidValidity, JSON.stringify(messages), total ?? null, Date.now(), ownerId, accountId]);
       await tx.run(`DELETE FROM attention_imap_bodies WHERE owner_account_id = ? AND relay_id = ?
+        AND mailbox = ? AND uid_validity IS NOT ?`, [ownerId, accountId, mailbox, uidValidity]);
+      await tx.run(`DELETE FROM imap_search_messages WHERE owner_account_id = ? AND relay_id = ?
         AND mailbox = ? AND uid_validity IS NOT ?`, [ownerId, accountId, mailbox, uidValidity]);
     });
     broadcaster.touch(TABLE_FAMILIES.ATTENTION);
@@ -746,8 +787,18 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
              WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?`,
             [ownerId, accountId, mailbox, uidValidity],
           );
-          if (!snapshot) throw new Error('This mailbox changed. Refresh this folder and reopen the message.');
-          const projected = projectFolder(snapshot, actions.get(key));
+          const search = await tx.all(
+            'SELECT message_json FROM imap_search_messages WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?',
+            [ownerId, accountId, mailbox, uidValidity],
+          );
+          if (!snapshot && !search.length) throw new Error('This mailbox changed. Refresh this folder and reopen the message.');
+          const downloaded = snapshot ? JSON.parse(String(snapshot.messages_json)) as RelayMessage[] : [];
+          const combined = new Map(downloaded.map((message) => [message.uid, message]));
+          for (const { message_json } of search) {
+            const message = JSON.parse(String(message_json)) as RelayMessage;
+            if (!combined.has(message.uid)) combined.set(message.uid, message);
+          }
+          const projected = projectFolder({ messages_json: JSON.stringify([...combined.values()]) }, actions.get(key));
           messages = new Map(projected.messages.map((message) => [message.uid, message]));
           messagesByFolder.set(key, messages);
         }
@@ -841,7 +892,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     const key = [ownerId, location.accountId, location.mailbox, location.uidValidity];
     const snapshot = await engine.get(
       `SELECT 1 FROM ${folderTable(location.mailbox)}
-       WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?`, key,
+       WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?
+       UNION ALL SELECT 1 FROM imap_search_messages WHERE ${IMAP_SEARCH_LOCATION} LIMIT 1`, [...key, ...key, location.uid],
     );
     if (!snapshot) return terminalImapAction('imapMailboxChanged', 'This mailbox changed. Refresh this folder and reopen the message.');
     if (!await activeImapAction(engine, ownerId, mutationId)) return { ok: true };
@@ -875,8 +927,7 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       if (!await activeImapAction(tx, ownerId, mutationId)) return false;
       const latest = await tx.get(`SELECT messages_json FROM ${folderTable(location.mailbox)}
         WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?`, key);
-      if (!latest) return false;
-      const messages: RelayMessage[] = JSON.parse(String(latest.messages_json));
+      const messages: RelayMessage[] = latest ? JSON.parse(String(latest.messages_json)) : [];
       const next = confirmed
         ? messages.map((message) => message.uid === location.uid ? { ...message, ...confirmed } : message)
         : messages.filter((message) => message.uid !== location.uid);
@@ -885,7 +936,11 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
          WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ?`,
         [JSON.stringify(next), messages.length - next.length, ...key],
       );
-      if (!flags) {
+      if (confirmed) {
+        await tx.run(`UPDATE imap_search_messages SET message_json = json_patch(message_json, ?) WHERE ${IMAP_SEARCH_LOCATION}`,
+          [JSON.stringify(confirmed), ...key, location.uid]);
+      } else {
+        await tx.run(`DELETE FROM imap_search_messages WHERE ${IMAP_SEARCH_LOCATION}`, [...key, location.uid]);
         await tx.run(
           `DELETE FROM attention_imap_bodies
            WHERE owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ? AND uid = ?`,
@@ -987,6 +1042,21 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
         states: Object.fromEntries(states.map((row) => [row.bundle_id, JSON.parse(String(row.state_json))])),
         ...(failure && { actionFailure: failure }),
       };
+    }),
+    [DB_RPC.IMAP_SEARCH]: ({ ownerId, accountId, query, cursor }: {
+      ownerId: number; accountId: string; query: string; cursor?: string;
+    }, context?: RpcHandlerContext) =>
+      searchImap(ownerId, accountId, query, cursor, context?.signal),
+    [DB_RPC.IMAP_SEARCH_DOWNLOADED]: ({ ownerId, query, include = [] }) => engine.transaction(async (tx) => {
+      const hits = await readImapSearchHits(tx, ownerId, query, include);
+      const actions = await pendingActions(tx, ownerId);
+      return hits.flatMap((hit) => {
+        let message: RelayMessage | null = hit.message;
+        for (const { location, action } of actions.get(folderKey(hit.accountId, hit.mailbox, hit.uidValidity)) ?? []) {
+          if (message && location.uid === hit.message.uid) message = projectImapAction(message, action);
+        }
+        return message ? [{ ...hit, message }] : [];
+      });
     }),
     [DB_RPC.ATTENTION_IMAP_UNREAD_COUNT]: async ({ ownerId }) => engine.transaction(async (tx) => {
       const accounts = await tx.all(`SELECT relay_id, mailbox, uid_validity, messages_json FROM attention_imap_accounts

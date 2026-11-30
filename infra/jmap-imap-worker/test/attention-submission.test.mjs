@@ -7,6 +7,7 @@ import PostalMime from 'postal-mime';
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === '../../../src/utils/mail-search-query') return nextResolve(`${specifier}.ts`, context);
     if (specifier === 'cloudflare:sockets') {
       return { url: 'data:text/javascript,export const connect = () => { throw new Error("inject SMTP") }', shortCircuit: true };
     }

@@ -91,6 +91,19 @@ export interface RelayWindow {
   messages: RelayMessage[];
 }
 
+export interface ImapSearchHit {
+  mailbox: string;
+  uidValidity: string;
+  specialUse?: string | null;
+  message: RelayMessage;
+}
+
+export interface ImapSearchPage {
+  hits: ImapSearchHit[];
+  nextCursor?: string;
+  incomplete?: boolean;
+}
+
 export interface RelayMessageBody {
   text: string;
   html: string | null;
@@ -250,6 +263,16 @@ export class AttentionRelay {
     return window;
   }
 
+  async search(accountId: string, query: string, cursor?: string, signal?: AbortSignal): Promise<ImapSearchPage> {
+    const response = await this.request(`/accounts/${encodeURIComponent(accountId)}/search`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, cursor }), signal,
+    });
+    const page = await response.json();
+    if (!Array.isArray(page?.hits)) throw new Error('The mail relay did not return search results.');
+    return page;
+  }
+
   async body(location: ImapMessageLocation, background = false, onDispatch?: (mode: DispatchMode) => void): Promise<RelayMessageBody> {
     const lane = background ? 'prefetch' : 'bodies';
     const body = await this.batchedJson<{ text: string; html?: string }>(lane, location.accountId, {
@@ -380,14 +403,16 @@ export class AttentionRelay {
   }
 
   private async rawRequest(path: string, init: RequestInit, timeout = 30_000) {
+    const deadline = AbortSignal.timeout(timeout);
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
     const send = () => this.fetcher(`${API_ROOT}${path}`, {
       ...init,
       credentials: 'same-origin',
       redirect: 'error',
-      signal: AbortSignal.timeout(timeout),
+      signal,
     });
     let response = await send();
-    if (response.status === 401 && path !== '/session' && browserSessionEnabled(JMAP_SERVER_URL)) {
+    if (response.status === 401 && !signal.aborted && path !== '/session' && browserSessionEnabled(JMAP_SERVER_URL)) {
       await this.pair();
       response = await send();
     }
