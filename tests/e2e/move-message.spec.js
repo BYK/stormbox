@@ -65,7 +65,7 @@ test.describe('Move message e2e', () => {
         subject,
       });
 
-      const sourceRow = page.locator('.msg-list__items > li').filter({ hasText: subject }).first();
+      const sourceRow = page.locator('.msg-list__items > [data-index]').filter({ hasText: subject }).first();
       await expect(sourceRow).toBeVisible({ timeout: 30_000 });
 
       const archiveFolder = page.locator('.folder-node')

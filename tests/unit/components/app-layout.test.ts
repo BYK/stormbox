@@ -1625,7 +1625,7 @@ describe('App mail layout', () => {
     await flushPromises();
 
     const avatarMenu = wrapper.get('.account-menu');
-    expect(avatarMenu.get('.account-menu__button').attributes('aria-label')).toBe('Open account menu');
+    expect(avatarMenu.get('.account-menu__button').attributes('aria-label')).toBe('AL · Open account menu');
     expect(avatarMenu.text()).toContain('alice@example.com');
 
     const settingsLink = avatarMenu.get('.account-menu__item[href]');
@@ -1717,7 +1717,7 @@ describe('App mail layout', () => {
       await flushPromises();
 
       const secondList = () => wrapper.get(`[data-column-id="${extraColumn}"]`);
-      const rowButton = () => secondList().get('li[data-index="0"] .msg-list__open');
+      const rowButton = () => secondList().get('[data-index="0"] .msg-list__open');
       await rowButton().trigger('click');
       const reader = wrapper.get('.shell > .message-view').element;
       const toggle = () => secondList().get('[data-more-item="read-in-place"]');
@@ -1730,7 +1730,7 @@ describe('App mail layout', () => {
       expect(secondList().get('[data-inline-mail-reader] > div > .message-view').element).toBe(reader);
       expect(rowButton().attributes('aria-expanded')).toBe('true');
       expect(rowButton().attributes('aria-controls')).toBe(secondList().get('[data-inline-mail-reader]').attributes('id'));
-      expect(secondList().get('li[data-index="1"]').attributes('style')).toContain('translateY(424px)');
+      expect(secondList().get('[data-index="1"]').attributes('style')).toContain('translateY(424px)');
 
       await secondList().get('.message-view button').trigger('keydown', { key: 'Enter' });
       await secondList().get('.message-view button').trigger('keydown', { key: 'a', ctrlKey: true });
@@ -1749,7 +1749,7 @@ describe('App mail layout', () => {
 
       await wrapper.get('button[aria-label="Close message"]').trigger('click');
       expect(wrapper.find('.message-view').exists()).toBe(false);
-      expect(secondList().get('li[data-index="1"]').attributes('style')).toContain('translateY(64px)');
+      expect(secondList().get('[data-index="1"]').attributes('style')).toContain('translateY(64px)');
       expect(rowButton().attributes('aria-expanded')).toBe('false');
       expect(document.activeElement).toBe(secondList().get('.msg-list__scroller').element);
     } finally {

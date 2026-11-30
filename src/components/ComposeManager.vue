@@ -22,6 +22,29 @@ interface FlightRect {
 }
 
 const composeStore = useComposeStore();
+let composeReturnFocus: HTMLElement | null = null;
+
+watch(() => composeStore.activeSessionId, (id, previousId) => {
+  const focused = document.activeElement;
+  if (id) {
+    if (focused instanceof HTMLElement && focused !== document.body && !focused.closest('.compose-dialog')) {
+      composeReturnFocus = focused;
+    }
+    return;
+  }
+  if (!previousId) return;
+  const opener = composeReturnFocus;
+  const wasInComposer = focused instanceof Element && focused.closest('.compose-dialog');
+  const docked = composeStore.sessions.some((session) => session.id === previousId
+    && session.presentation === COMPOSE_PRESENTATION.MINIMIZED);
+  if (!docked) composeReturnFocus = null;
+  void nextTick(() => {
+    if (composeStore.isExpanded || (!wasInComposer && focused !== document.body) || document.activeElement !== document.body) return;
+    const dock = docked ? document.querySelector<HTMLElement>(`.compose-dock__item[data-session-id="${previousId}"]`) : null;
+    const target = dock ?? opener;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  });
+}, { flush: 'sync' });
 
 const minimizedSessions = computed(() =>
   composeStore.sessions.filter(

@@ -184,7 +184,7 @@ test.describe('Refresh button nuke-and-rebuild', () => {
       }
       expect(cacheRemoteIds).not.toContain(ghostRemoteId);
       await expect(page.locator('.message-view__title h2')).toHaveText(baselineSubject, { timeout: 30_000 });
-      await expect(page.locator('.msg-list__items > li.is-focused .msg-list__subject')).toHaveText(baselineSubject);
+      await expect(page.locator('.msg-list__items > [data-index].is-focused .msg-list__subject')).toHaveText(baselineSubject);
     } finally {
       if (baselineId) await cleanupEmail(jmap, baselineId, trash.id);
     }

@@ -177,7 +177,7 @@ it('rolls back only the failed bundle, offers Retry, and makes Snooze and Restor
     expect(retry.message).toContain(first);
     await feedback.run(retry.id);
     expect(currentSubjects()).toEqual([]);
-    await select(/^Done & snoozed/);
+    await select(/^Done \d/);
     expect(currentSubjects()).toEqual(expect.arrayContaining([first, second]));
     expect(Object.values(fixture.currentStates()).map(({ disposition }) => disposition)).toEqual(['snoozed', 'snoozed']);
     const restore = deferred();
@@ -554,7 +554,7 @@ it('batches a conversation action and advances the stacked reader after deleting
 
   try {
     await flushPromises();
-    const head = wrapper.get('.attention-inbox__bundle > .msg-list__item');
+    const head = wrapper.get('.attention-inbox__bundle > .msg-list__row-content > .msg-list__item');
     await head.get('[aria-label^="Open conversation"]').trigger('click');
     await flushPromises();
     const stack = wrapper.get('[aria-label="Messages in conversation"]');
@@ -787,7 +787,7 @@ it('opens conversations or individual messages under their rows when Read in pla
     await wrapper.get('[aria-label="Back to Attention"]').trigger('click');
 
     const options = wrapper.get('summary[aria-label="Smart Inbox options"]');
-    const toggle = wrapper.get('button[role="checkbox"]');
+    const toggle = wrapper.get('button[role="menuitemcheckbox"][aria-checked="false"]');
     expect(toggle.text()).toBe('Read in place');
     expect(toggle.attributes('aria-checked')).toBe('false');
     await options.trigger('click');

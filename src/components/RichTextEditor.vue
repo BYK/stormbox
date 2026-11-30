@@ -1321,7 +1321,7 @@ defineExpose({
         <AppDropdown class="toolbar-dropdown">
           <summary
             class="app-dropdown__summary toolbar-button toolbar-more__summary"
-            aria-label="Font family"
+            :aria-label="`Font family: ${fontFamilyLabel}`"
             title="Font family"
             @mousedown.prevent
           >{{ fontFamilyLabel }}</summary>
@@ -1349,7 +1349,7 @@ defineExpose({
         <AppDropdown class="toolbar-dropdown">
           <summary
             class="app-dropdown__summary toolbar-button toolbar-more__summary"
-            aria-label="Font size"
+            :aria-label="`Font size: ${fontSizeLabel}`"
             title="Font size"
             @mousedown.prevent
           >{{ fontSizeLabel }}</summary>

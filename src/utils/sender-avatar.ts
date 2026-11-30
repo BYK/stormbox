@@ -88,7 +88,7 @@ export function senderAvatarStyle(text: string | null | undefined): Record<strin
   const seed = extractEmail(text) || shortFrom(text);
   const hue = hashText(seed) % 360;
   return {
-    background: `hsl(${hue} 42% 42%)`,
+    background: `hsl(${hue} 42% 32%)`,
   };
 }
 

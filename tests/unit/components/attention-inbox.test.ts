@@ -51,8 +51,8 @@ describe('AttentionInbox', () => {
     const filters = wrapper.get('[role="group"][aria-label="Smart Inbox filters"]');
     const [attention, updates, handled] = filters.findAll('button');
     expect(filters.findAll('.attention-inbox__filter-label').map((label) => label.text())).toEqual(['Attention', 'Updates', 'Done']);
-    expect(attention.attributes('aria-label')).toBe('Needs attention, 2 bundles');
-    expect(handled.attributes('aria-label')).toBe('Done & snoozed, 2 bundles');
+    expect(attention.attributes('aria-label')).toBe('Attention 2');
+    expect(handled.attributes('aria-label')).toBe('Done 2');
     expect(attention.attributes('aria-pressed')).toBe('true');
     expect(wrapper.text()).toContain('Approval requested');
     expect(wrapper.text()).toContain('Can you check?');
@@ -62,6 +62,7 @@ describe('AttentionInbox', () => {
     await wrapper.setProps({ error: 'Could not refresh. Showing saved mail.' });
     expect(wrapper.get('.attention-inbox__header [role="status"]').text()).toContain('Showing saved mail.');
     expect(wrapper.get('.attention-inbox__scroll').text()).not.toContain('Showing saved mail.');
+    expect(wrapper.get('[aria-label="Sync error details"][role="group"]').text()).toContain('Showing saved mail.');
 
     await updates.trigger('click');
     expect(wrapper.text()).toContain('Price update');
@@ -70,6 +71,8 @@ describe('AttentionInbox', () => {
     expect(wrapper.text()).toContain('Already approved');
     expect(wrapper.text()).toContain('Discuss next week');
     expect(wrapper.get('[aria-label="Smart Inbox filters"]').element).toBe(filters.element);
+    await wrapper.setProps({ bundles: [], searchActive: true });
+    expect(wrapper.get('.attention-inbox__status').text()).toBe('No matches in downloaded messages.');
   });
 
   it('opens a conversation from its head and just one message from an expanded child', async () => {
@@ -143,8 +146,8 @@ describe('AttentionInbox', () => {
     expect(row.findAll('.msg-list__star')).toHaveLength(1);
     expect(row.find('.msg-list__actions').exists()).toBe(false);
     await trigger.trigger('click');
-    const star = row.get('button[aria-label="Star"]');
-    expect(star.attributes('aria-pressed')).toBe('true');
+    const star = row.get('button[aria-label="Unstar"]');
+    expect(star.attributes('aria-checked')).toBe('true');
     await star.trigger('click');
     await trigger.trigger('click');
     await row.findAll('button').find((button) => button.text() === 'Mark as read')?.trigger('click');
@@ -175,9 +178,9 @@ describe('AttentionInbox', () => {
         }])),
       },
     });
-    const head = wrapper.get('.attention-inbox__bundle > .msg-list__item');
+    const head = wrapper.get('.attention-inbox__bundle > .msg-list__row-content > .msg-list__item');
     expect(wrapper.get('.attention-inbox__bundle').classes()).toContain('is-unread');
-    expect(head.get('[aria-label="Star"]').attributes('aria-pressed')).toBe('true');
+    expect(head.get('[aria-label="Unstar"]').attributes('aria-checked')).toBe('true');
     const markRead = head.findAll('button').find((button) => button.text() === 'Mark as read')!;
     await markRead.trigger('click');
     await wrapper.get('.msg-list__stack-toggle').trigger('click');

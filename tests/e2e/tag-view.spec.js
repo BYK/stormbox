@@ -45,7 +45,7 @@ async function expectTagCount(page, keyword = PERSONAL) {
 }
 
 function rowFor(page, subject) {
-  return page.locator('.msg-list__items > li').filter({ hasText: subject }).first();
+  return page.locator('.msg-list__items > [data-index]').filter({ hasText: subject }).first();
 }
 
 function tagNode(page, keyword = PERSONAL) {

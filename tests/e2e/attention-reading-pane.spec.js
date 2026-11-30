@@ -17,7 +17,7 @@ test('Smart Inbox updates on new mail and keeps navigation on one row at narrow 
   await loginViaOidc(page);
   await page.getByRole('button', { name: 'Attention', exact: true }).click();
   const header = page.locator('.attention-inbox__header');
-  const attention = header.getByRole('button', { name: /^Needs attention/ });
+  const attention = header.getByRole('button', { name: /^Attention \d/ });
   const label = attention.getByText('Attention', { exact: true });
   const icon = attention.locator('svg');
   const refresh = header.getByRole('button', { name: /^Refresh/ });
@@ -64,7 +64,7 @@ test('Attention keeps the current filter while reading and applies quick actions
     await page.getByRole('button', { name: 'Attention', exact: true }).click();
     const row = page.locator('.attention-inbox__bundle').filter({ hasText: subject });
     const trigger = row.locator('.msg-list__open');
-    const handled = page.getByRole('button', { name: /^Done & snoozed/ });
+    const handled = page.getByRole('button', { name: /^Done \d/ });
     const openActions = async () => {
       await trigger.hover();
       await row.getByLabel('Message actions', { exact: true }).and(row.locator('summary')).click();

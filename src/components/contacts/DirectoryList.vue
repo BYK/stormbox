@@ -608,12 +608,12 @@ onBeforeUnmount(endContactDrag);
     <div
       ref="scrollEl"
       class="directory-list__viewport contacts__list"
-      role="listbox"
+      :role="!loading && !error && renderedEntries.length > 0 ? 'listbox' : 'region'"
       tabindex="0"
       :aria-label="title"
       :aria-activedescendant="activeDescendant"
       :aria-busy="loading"
-      :aria-multiselectable="selectionEnabled ? 'true' : undefined"
+      :aria-multiselectable="!loading && !error && renderedEntries.length > 0 && selectionEnabled ? 'true' : undefined"
       @focusin="onListFocusIn"
       @keydown="onKeydown"
     >

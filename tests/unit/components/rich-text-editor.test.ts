@@ -706,7 +706,7 @@ describe('RichTextEditor toolbar', () => {
     expect(sizeChoices.map((choice) => choice.text())).toEqual(['Small', 'Normal', 'Large', 'Huge']);
     expect(sizeMenu.get('[aria-checked="true"]').text()).toBe('Normal');
     expect(sizeMenu.get('[aria-checked="true"]').find('svg.lucide-check').exists()).toBe(true);
-    expect(wrapper.get('summary[aria-label="Font size"]').text()).toBe('Normal');
+    expect(wrapper.get('summary[aria-label^="Font size:"]').text()).toBe('Normal');
     expect(wrapper.get('[role="menu"][aria-label="Font family"] [aria-checked="true"]').text())
       .toBe('Default');
     expect(wrapper.get('[role="menu"][aria-label="Font family"] [aria-checked="true"]')
@@ -737,7 +737,7 @@ describe('RichTextEditor toolbar', () => {
     selectBetween(large, 0, normal, 7);
     await nextTick();
     expect(sizeMenu.find('[aria-checked="true"]').exists()).toBe(false);
-    expect(wrapper.get('summary[aria-label="Font size"]').text()).toBe('Size');
+    expect(wrapper.get('summary[aria-label^="Font size:"]').text()).toBe('Size');
 
     selectBetween(normal, 2, normal, 2);
     await nextTick();

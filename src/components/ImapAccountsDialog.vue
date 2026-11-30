@@ -6,7 +6,7 @@ import { useOnline } from '@vueuse/core';
 import { useModalFocus } from '../composables/useModalFocus';
 import { getRepositoryAsync } from '../composables/useRepository';
 import { replaceLocation } from '../services/navigation';
-import { GOOGLE_IMAP_RETURN_SPACE, type GoogleImapResult, type RelayAccount, type RelayAccountInput, type RelayAccountSettings } from '../sync/backends/imap/attention-relay';
+import { GOOGLE_IMAP_RETURN_SPACE, isTransientImapError, type GoogleImapResult, type RelayAccount, type RelayAccountInput, type RelayAccountSettings } from '../sync/backends/imap/attention-relay';
 import AppButton from './AppButton.vue';
 import AppIconButton from './AppIconButton.vue';
 
@@ -56,6 +56,8 @@ useModalFocus(dialog, { containTab: true, initialFocus: tokenInput });
 function close() {
   if (!active) return;
   active = false;
+  password.value = '';
+  token.value = '';
   emit('close');
 }
 
@@ -132,7 +134,11 @@ function showGoogleResult() {
 }
 
 onMounted(() => void loadAccounts());
-onBeforeUnmount(() => { active = false; });
+onBeforeUnmount(() => {
+  active = false;
+  password.value = '';
+  token.value = '';
+});
 watch(online, (connected) => {
   if (connected && screen.value === 'list') void loadAccounts();
 });
@@ -151,15 +157,24 @@ function openForm(account?: RelayAccount, clearFeedback = true) {
     notice.value = '';
   }
   screen.value = 'form';
-  void nextTick(() => (account ? passwordInput : emailInput).value?.focus());
 }
 
 function toggleAppPassword() {
   useAppPassword.value = !useAppPassword.value;
   error.value = '';
   password.value = '';
-  if (useAppPassword.value) void nextTick(() => emailInput.value?.focus());
+  void nextTick(focusStep);
 }
+
+function focusStep() {
+  if (!active || !dialog.value) return;
+  const target = screen.value === 'form' ? (editing.value ? passwordInput.value : emailInput.value)
+    ?? dialog.value.querySelector<HTMLElement>('input[type="radio"]:checked')
+    : screen.value === 'pair' ? tokenInput.value : dialog.value.querySelector<HTMLElement>('[data-add-mail-account]');
+  (target ?? dialog.value).focus({ preventScroll: true });
+}
+
+watch(screen, () => void nextTick(focusStep));
 
 async function connectGoogle(account?: RelayAccount) {
   if (!googleOAuth.value) return;
@@ -211,9 +226,12 @@ async function save() {
     account.mode = mode.value;
   }
   await run(async () => {
-    password.value = '';
     const repo = await getRepositoryAsync();
-    const saved = await repo.saveAttentionRelayAccount(props.ownerId, account);
+    if (!active) return;
+    const saved = await repo.saveAttentionRelayAccount(props.ownerId, account).catch((cause: unknown) => {
+      if (!isTransientImapError(cause)) password.value = '';
+      throw cause;
+    });
     if (!active) return;
     accounts.value = [...accounts.value.filter(({ id }) => id !== saved.id), saved];
     showList();
@@ -372,7 +390,7 @@ async function disconnectBrowser() {
           <p v-if="refreshing && online" class="imap-accounts__message" role="status">Refreshing accounts…</p>
           <footer class="imap-accounts__footer imap-accounts__footer--list">
             <AppButton variant="outline" :disabled="busy || !online" @click="disconnectBrowser">Disconnect this browser</AppButton>
-            <AppButton :disabled="busy || !online || (refreshing && googleOAuth === undefined)" @click="openForm()">Add account</AppButton>
+            <AppButton data-add-mail-account :disabled="busy || !online || (refreshing && googleOAuth === undefined)" @click="openForm()">Add account</AppButton>
           </footer>
         </template>
       </section>

@@ -172,7 +172,7 @@ test.describe('Mark as junk e2e', () => {
 
       // Multi-select all three via the checkbox column.
       for (const subject of subjects) {
-        await page.locator('.msg-list__items > li')
+        await page.locator('.msg-list__items > [data-index]')
           .filter({ hasText: subject })
           .first()
           .locator('.msg-list__check input')

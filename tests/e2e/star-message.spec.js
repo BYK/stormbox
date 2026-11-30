@@ -72,7 +72,7 @@ async function expectServerFlagged(jmap, remoteId, flagged) {
 }
 
 function rowFor(page, subject) {
-  return page.locator('.msg-list__items > li').filter({ hasText: subject }).first();
+  return page.locator('.msg-list__items > [data-index]').filter({ hasText: subject }).first();
 }
 
 test.describe('Star message e2e', () => {

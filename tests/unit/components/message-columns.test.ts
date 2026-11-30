@@ -352,8 +352,8 @@ describe('MessageColumns', () => {
     expect(mailStore.openMessage?.subject).toBe('Subject 22');
     expect(mailStore.currentFolderId).toBe(1);
     expect(columns[0].attributes('aria-label')).toBe('Inbox messages, column 1');
-    expect(columns[0].findAll('li.is-focused')).toHaveLength(0);
-    expect(columns[1].findAll('li.is-focused').map((row) => row.attributes('id'))).toEqual([
+    expect(columns[0].findAll('.msg-list__row.is-focused')).toHaveLength(0);
+    expect(columns[1].findAll('.msg-list__row.is-focused').map((row) => row.attributes('id'))).toEqual([
       `msg-row-${useMessageColumnsStore().columns[1].id}-22`,
     ]);
 
@@ -369,8 +369,8 @@ describe('MessageColumns', () => {
     await columns[1].findAll('.msg-list__check input')[0].trigger('click');
     expect([...mailStore.selectedIds]).toEqual([21]);
     expect(mailStore.selectionFolderId).toBe(2);
-    expect(columns[0].findAll('li.is-selected')).toHaveLength(0);
-    expect(columns[1].findAll('li.is-selected')).toHaveLength(1);
+    expect(columns[0].findAll('.msg-list__row.is-selected')).toHaveLength(0);
+    expect(columns[1].findAll('.msg-list__row.is-selected')).toHaveLength(1);
   });
 
   it('keeps row DOM ids and aria-activedescendant unique when two columns show one folder', async () => {
@@ -380,8 +380,8 @@ describe('MessageColumns', () => {
     await nextTick();
 
     const columns = columnsOf(wrapper);
-    expect(columns[0].find('li').attributes('id')).toBe('msg-row-primary-1');
-    expect(columns[1].find('li').attributes('id')).toBe(`msg-row-${id}-1`);
+    expect(columns[0].find('[role="row"]').attributes('id')).toBe('msg-row-primary-1');
+    expect(columns[1].find('[role="row"]').attributes('id')).toBe(`msg-row-${id}-1`);
     expect(columns[0].attributes('aria-label')).toBe('Inbox messages, column 1');
     expect(columns[1].attributes('aria-label')).toBe('Inbox messages, column 2');
 

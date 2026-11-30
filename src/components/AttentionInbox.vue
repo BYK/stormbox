@@ -16,6 +16,7 @@ import { threadSubject } from '../utils/mail-threads';
 import { CARD_LAYOUT_WIDTH, CARD_ROW_HEIGHT, ROW_HEIGHT, conversationRow, recipientLabel, type MessageRowLike } from '../utils/message-row-presentation';
 import type { MessageTagDefinition, ResolvedTag } from '../utils/message-tags';
 import AppIconButton from './AppIconButton.vue';
+import AppDropdown from './AppDropdown.vue';
 import AttentionRowMenu from './AttentionRowMenu.vue';
 import InlineMailReader from './InlineMailReader.vue';
 import MessageListRow from './MessageListRow.vue';
@@ -27,6 +28,7 @@ const props = withDefaults(defineProps<{
   error?: string | null;
   status?: string;
   filter?: AttentionFilter;
+  searchActive?: boolean;
   inlineReading?: boolean;
   openBundleId?: string;
   openMessage?: TriageMessage;
@@ -154,7 +156,8 @@ watch(hasSelection, (hasSelection, hadSelection) => {
   const focus = document.activeElement;
   if (listEl.value?.contains(focus) && focus?.closest('.attention-inbox__header')) void keepFilterFocus(focus);
 });
-const emptyMessage = computed(() => filters.find(({ key }) => key === selectedFilter.value)?.empty);
+const emptyMessage = computed(() => props.searchActive ? 'No matches in downloaded messages.'
+  : filters.find(({ key }) => key === selectedFilter.value)?.empty);
 const statusText = computed(() => props.error || (props.loading ? 'Loading mail…' : props.status) || '');
 
 function messageChecked(message: TriageMessage): boolean {
@@ -356,13 +359,14 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
             class="msg-list__filter attention-inbox__filter"
             :class="{ 'is-active': selectedFilter === filter.key }"
             type="button"
-            :aria-label="filterName(filter)"
+            :aria-label="`${filter.label} ${bundlesByFilter[filter.key].length}`"
+            :aria-description="filter.key === 'handled' ? 'Includes snoozed conversations' : undefined"
             :title="filterName(filter)"
             :aria-pressed="selectedFilter === filter.key"
             @click="selectFilter(filter.key)"
           >
             <component :is="filter.icon" class="attention-inbox__filter-icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span class="attention-inbox__filter-label">{{ filter.label }}</span>
+            <span class="attention-inbox__filter-label">{{ filter.label }}{{ ' ' }}</span>
             <span class="attention-inbox__count">{{ bundlesByFilter[filter.key].length }}</span>
           </button>
         </div>
@@ -386,6 +390,14 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
         <div v-if="!hasSelection" class="attention-inbox__tools">
           <p class="attention-inbox__sync-status" :class="{ 'attention-inbox__sync-status--error': error }"
             role="status" :title="statusText || undefined">{{ statusText }}</p>
+          <AppDropdown v-if="error" class="attention-inbox__sync-details">
+            <summary class="attention-inbox__sync-trigger" aria-label="Sync error details" title="Sync error details">
+              <CircleAlert :size="16" aria-hidden="true" />
+            </summary>
+            <div class="app-dropdown__menu attention-inbox__sync-detail" role="group" aria-label="Sync error details">
+              {{ error }}
+            </div>
+          </AppDropdown>
           <slot name="actions" />
         </div>
       </template>
@@ -586,6 +598,27 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
   font-size: 12px;
 }
 .attention-inbox__sync-status--error { color: var(--error-fg); }
+.attention-inbox__sync-details { flex: 0 0 auto; }
+.attention-inbox__sync-trigger {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  list-style: none;
+  color: var(--error-fg);
+  cursor: pointer;
+}
+.attention-inbox__sync-trigger::-webkit-details-marker { display: none; }
+.attention-inbox__sync-trigger:hover { background: var(--error-bg); }
+.attention-inbox__sync-trigger:focus-visible { outline: 2px solid var(--accent); }
+.attention-inbox__sync-detail {
+  width: min(340px, 60vw);
+  max-height: 50dvh;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 
 .attention-inbox__bundles,
 .attention-inbox__messages {

@@ -308,7 +308,7 @@ test.describe('Local stack mail flow e2e', () => {
         scrollHeight: sc.scrollHeight,
         clientHeight: sc.clientHeight,
         innerHeight: inner.offsetHeight,
-        topRowIndex: Number(document.querySelector('.msg-list__items > li')?.dataset.index ?? -1),
+        topRowIndex: Number(document.querySelector('.msg-list__items > [data-index]')?.dataset.index ?? -1),
       };
     });
     console.log(`[test] msg-list initial: ${JSON.stringify(initial)}`);
@@ -319,7 +319,7 @@ test.describe('Local stack mail flow e2e', () => {
       const sc = document.querySelector('.msg-list__scroller');
       sc.scrollTop = sc.scrollHeight / 2;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const lis = Array.from(document.querySelectorAll('.msg-list__items > li'));
+      const lis = Array.from(document.querySelectorAll('.msg-list__items > [data-index]'));
       return {
         scrollTop: sc.scrollTop,
         firstRowIndex: Number(lis[0]?.dataset.index ?? -1),
@@ -349,7 +349,7 @@ test.describe('Local stack mail flow e2e', () => {
 
       await expect.poll(
         async () => page.evaluate(() => {
-          const real = Array.from(document.querySelectorAll('.msg-list__items > li'))
+          const real = Array.from(document.querySelectorAll('.msg-list__items > [data-index]'))
             .filter((li) => li.dataset.placeholder !== 'true');
           return real.length;
         }),
@@ -364,7 +364,7 @@ test.describe('Local stack mail flow e2e', () => {
         sc.scrollTop = 1500 * 88;
         for (let i = 0; i < 75; i += 1) {
           await new Promise((r) => setTimeout(r, 200));
-          const lis = Array.from(document.querySelectorAll('.msg-list__items > li'));
+          const lis = Array.from(document.querySelectorAll('.msg-list__items > [data-index]'));
           const real = lis.filter((li) => li.dataset.placeholder !== 'true');
           const idx = real.map((li) => Number(li.dataset.index));
           if (idx.length && Math.max(...idx) >= 1400) {
@@ -398,7 +398,7 @@ test.describe('Local stack mail flow e2e', () => {
       await inboxRow.click();
       await expect.poll(
         async () => page.evaluate(() => {
-          const real = Array.from(document.querySelectorAll('.msg-list__items > li'))
+          const real = Array.from(document.querySelectorAll('.msg-list__items > [data-index]'))
             .filter((li) => li.dataset.placeholder !== 'true');
           return real.length;
         }),

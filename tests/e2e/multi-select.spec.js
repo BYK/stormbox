@@ -18,11 +18,11 @@ test.skip(!localStackEnabled, skipLocalStackMessage);
 async function listDiagnostics(page) {
   return page.evaluate(() => {
     const scroller = document.querySelector('.msg-list__scroller');
-    const items = Array.from(document.querySelectorAll('.msg-list__items > li'));
+    const items = Array.from(document.querySelectorAll('.msg-list__items > [data-index]'));
     const real = items.filter((li) => li.dataset.placeholder !== 'true');
-    const focused = Array.from(document.querySelectorAll('.msg-list__items > li.is-focused'))
+    const focused = Array.from(document.querySelectorAll('.msg-list__items > [data-index].is-focused'))
       .map((li) => Number(li.dataset.index));
-    const selected = Array.from(document.querySelectorAll('.msg-list__items > li.is-selected'))
+    const selected = Array.from(document.querySelectorAll('.msg-list__items > [data-index].is-selected'))
       .map((li) => Number(li.dataset.index));
     return {
       scrollerHeight: scroller?.getBoundingClientRect().height ?? 0,
@@ -72,7 +72,7 @@ test.describe('multi-select (Fastmail model)', () => {
   test('row click views without selecting; checkbox selects without viewing', async ({ sharedPage: page }) => {
     await expect.poll(
       async () => page.evaluate(() => Array.from(
-        document.querySelectorAll('.msg-list__items > li'),
+        document.querySelectorAll('.msg-list__items > [data-index]'),
       ).filter((li) => li.dataset.placeholder !== 'true').length),
       { timeout: 30_000, message: 'inbox messages never rendered' },
     ).toBeGreaterThan(3);
@@ -83,7 +83,7 @@ test.describe('multi-select (Fastmail model)', () => {
     expect(baseline.selectedIndexes).toEqual([]);
     expect(['empty', 'unknown']).toContain(baseline.rightPaneMode);
 
-    const realRows = page.locator('.msg-list__items > li:not([data-placeholder="true"])');
+    const realRows = page.locator('.msg-list__items > [data-index]:not([data-placeholder="true"])');
     const realCount = await realRows.count();
     expect(realCount).toBeGreaterThan(3);
 
@@ -171,12 +171,12 @@ test.describe('multi-select (Fastmail model)', () => {
   test('modifier row clicks multi-select and plain row clicks clear multi-select for viewing', async ({ sharedPage: page }) => {
     await expect.poll(
       async () => page.evaluate(() => Array.from(
-        document.querySelectorAll('.msg-list__items > li'),
+        document.querySelectorAll('.msg-list__items > [data-index]'),
       ).filter((li) => li.dataset.placeholder !== 'true').length),
       { timeout: 30_000, message: 'inbox messages never rendered' },
     ).toBeGreaterThan(5);
 
-    const realRows = page.locator('.msg-list__items > li:not([data-placeholder="true"])');
+    const realRows = page.locator('.msg-list__items > [data-index]:not([data-placeholder="true"])');
 
     await realRows.nth(1).locator('.msg-list__check input').click();
     await realRows.nth(4).locator('.msg-list__open').click({ modifiers: ['Shift'] });
@@ -210,12 +210,12 @@ test.describe('multi-select (Fastmail model)', () => {
   test('unanchored shift-select starts at the visible top and indeterminate select-all clears', async ({ sharedPage: page }) => {
     await expect.poll(
       async () => page.evaluate(() => Array.from(
-        document.querySelectorAll('.msg-list__items > li'),
+        document.querySelectorAll('.msg-list__items > [data-index]'),
       ).filter((li) => li.dataset.placeholder !== 'true').length),
       { timeout: 30_000, message: 'inbox messages never rendered' },
     ).toBeGreaterThan(4);
 
-    const realRows = page.locator('.msg-list__items > li:not([data-placeholder="true"])');
+    const realRows = page.locator('.msg-list__items > [data-index]:not([data-placeholder="true"])');
 
     await realRows.nth(3).locator('.msg-list__check input').click({ modifiers: ['Shift'] });
     const afterUnanchoredShift = await pollDiagnostics(

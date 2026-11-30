@@ -689,8 +689,7 @@ async function clearTagsOn(ids: number[], rows: ReadonlyArray<CachedRow | undefi
 }
 
 /** A row's Tag button toggles its menu: a second click closes it. */
-function openRowTagPicker(message: CachedRow & { id: number }, event: MouseEvent) {
-  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+function openRowTagPicker(message: CachedRow & { id: number }, trigger: HTMLElement, pointer: boolean) {
   if (tagPopover.value && tagPopover.value.ids.length === 1 && tagPopover.value.ids[0] === message.id) {
     closeTagPopover();
     return;
@@ -702,7 +701,7 @@ function openRowTagPicker(message: CachedRow & { id: number }, event: MouseEvent
     targets: [message],
     anchor,
     trigger,
-    returnFocus: event.detail === 0 ? trigger : scrollEl.value,
+    returnFocus: pointer ? scrollEl.value : trigger,
   };
 }
 
@@ -1050,7 +1049,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, focusMessages, inlineReade
         <RefreshCw :size="18" class="is-spinning" />
         <p>Loading {{ folderName }}…</p>
       </div>
-      <ol class="msg-list__items" role="presentation" :style="{ height: totalSize + 'px' }">
+      <div class="msg-list__items" role="rowgroup" :style="{ height: totalSize + 'px' }">
         <template v-for="v in virtualItems" :key="v.key">
           <MessageListRow
             v-if="visibleMessages[v.index]"
@@ -1080,7 +1079,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, focusMessages, inlineReade
             @dragstart="onRowDragStart(visibleMessages[v.index], $event)"
             @dragend="endMessageDrag"
             @star="toggleStar(visibleMessages[v.index])"
-            @tag="openRowTagPicker(visibleMessages[v.index], $event)"
+            @tag="(trigger, pointer) => openRowTagPicker(visibleMessages[v.index], trigger, pointer)"
             @archive="archiveOne(visibleMessages[v.index].id)"
             @delete="deleteOne(visibleMessages[v.index].id)"
             @swipe-action="runRowSwipe(visibleMessages[v.index].id, $event)"
@@ -1092,7 +1091,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, focusMessages, inlineReade
               </InlineMailReader>
             </template>
           </MessageListRow>
-          <li
+          <div
             v-else
             :data-index="v.index"
             :data-placeholder="true"
@@ -1113,9 +1112,9 @@ defineExpose({ focusColumnControl, focusFolderPicker, focusMessages, inlineReade
               <div class="msg-list__skel-line msg-list__skel-line--subject" />
               <div class="msg-list__skel-line msg-list__skel-line--preview" />
             </div>
-          </li>
+          </div>
         </template>
-      </ol>
+      </div>
     </div>
 
     <div v-else-if="isLoading" class="msg-list__placeholder">
@@ -1156,7 +1155,7 @@ defineExpose({ focusColumnControl, focusFolderPicker, focusMessages, inlineReade
 </template>
 
 <style scoped>
-.msg-list__item-with-reader > :deep(.msg-list__item) {
+.msg-list__item-with-reader > :deep(.msg-list__row-content > .msg-list__item) {
   height: var(--message-summary-height);
 }
 

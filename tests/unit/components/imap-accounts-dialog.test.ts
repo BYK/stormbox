@@ -9,6 +9,38 @@ import type { RelayAccountSettings } from '../../../src/sync/backends/imap/atten
 
 vi.mock('../../../src/services/navigation', () => ({ replaceLocation: vi.fn() }));
 
+it('keeps the credential in the open form after a timeout and clears it when authentication is rejected', async () => {
+  const save = vi.fn()
+    .mockRejectedValueOnce(Object.assign(new Error('Try again.'), { status: 504, code: 'mail_timeout' }))
+    .mockRejectedValueOnce(Object.assign(new Error('Credentials rejected.'), { status: 422, code: 'authentication_failed' }));
+  __setRepositoryForTests({
+    listAttentionRelayAccounts: async () => ({ paired: true, accounts: [], googleOAuth: false }),
+    saveAttentionRelayAccount: save,
+  });
+  const wrapper = mount(ImapAccountsDialog, {
+    props: { ownerId: 1, paired: true, automatic: true, disconnect: vi.fn() },
+    global: { stubs: { Teleport: true } },
+  });
+  try {
+    await flushPromises();
+    await wrapper.get('input[type="email"]').setValue('test@example.org');
+    const password = wrapper.get<HTMLInputElement>('input[type="password"]');
+    await password.setValue('example-app-password');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(password.element.value).toBe('example-app-password');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Try again.');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(wrapper.get<HTMLInputElement>('input[type="password"]').element.value).toBe('');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Credentials rejected.');
+  } finally {
+    wrapper.unmount();
+    __resetRepositoryForTests();
+  }
+});
+
 it('pairs through the browser session and adds, updates, and removes a Gmail account', async () => {
   const account = { id: 'managed_test', email: 'owner@gmail.com', name: 'Gmail', managed: true, host: 'imap.gmail.com' };
   const pairAttentionRelay = vi.fn(async () => []);

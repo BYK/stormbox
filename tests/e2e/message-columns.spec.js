@@ -48,7 +48,7 @@ function columnRegion(page, index) {
 }
 
 function rowIn(column, subject) {
-  return column.locator('.msg-list__items > li').filter({ hasText: subject }).first();
+  return column.locator('.msg-list__items > [data-index]').filter({ hasText: subject }).first();
 }
 
 async function countPendingMutationRows(page) {
@@ -286,7 +286,7 @@ test.describe('Message list columns e2e', () => {
       await expect(primary).toHaveAttribute('aria-label', /^Inbox messages, column 1$/i);
       await expect(page.locator('.folder-node.is-current')).toContainText(/inbox/i);
       await expect(archivedRow).toHaveClass(/is-focused/);
-      await expect(primary.locator('.msg-list__items > li.is-focused')).toHaveCount(0);
+      await expect(primary.locator('.msg-list__items > [data-index].is-focused')).toHaveCount(0);
 
       // Checking the row and pressing Delete acts on column 2's folder only.
       await archivedRow.locator('.msg-list__check input').click();

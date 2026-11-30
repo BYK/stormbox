@@ -83,6 +83,7 @@ const settingsStore = useSettingsStore();
 const beaconStore = useFeatureBeaconsStore();
 const readInPlace = useInlineReading();
 const messageColumns = ref<InstanceType<typeof MessageColumns> | null>(null);
+const nativeReader = ref<InstanceType<typeof MessageView> | null>(null);
 
 interface ContactsViewHandle {
   requestFilterChange: (next: string) => Promise<boolean>;
@@ -276,7 +277,8 @@ watch(() => mailStore.selectedMessageId, () => {
 });
 watch(displayedMessageView, (visible) => {
   if (!visible) messageViewMaximized.value = false;
-});
+  else if (shouldUseSingleMailColumn.value) nativeReader.value?.focusReader?.();
+}, { flush: 'post' });
 
 function closeInlineMessage() {
   const list = inlineReaderTarget.value?.closest<HTMLElement>('.msg-list__scroller');
@@ -302,6 +304,7 @@ function allowSpaceChange(next: AppSpace) {
 }
 
 function applyNavigation(target: AppLocation) {
+  showSettingsDialog.value = false;
   const previousSpace = space.value;
   const wasReadingNative = previousSpace === 'mail' && !imapFolderSelected.value && mailStore.selectedMessageId != null;
   applyingNavigation = target;
@@ -1043,6 +1046,7 @@ function unwatchSystemTheme() {
         <MessageView
           v-if="(displayedMessageView || showInlineMessageView) && !imapFolderSelected"
           v-show="displayedMessageView || inlineReaderTarget != null"
+          ref="nativeReader"
           :back-label="showInlineMessageView ? 'Close message' : undefined"
           :maximized="messageViewMaximized"
           @back="closeInlineMessage"

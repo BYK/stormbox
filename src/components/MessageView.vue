@@ -1044,6 +1044,8 @@ function closeMessageView() {
   if (!navigation?.closeReader()) mailStore.selectMessage(null);
   mailStore.clearSelection();
 }
+
+defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: true }) });
 </script>
 
 <template>
@@ -1073,7 +1075,7 @@ function closeMessageView() {
           </AppIconButton>
           <AttentionActionMenu ref="conversationMenu" label="Message actions">
             <button v-for="action in conversationActions" :key="action.label" class="app-dropdown__item message-view__menu-item"
-              type="button" :disabled="action.disabled" @click="runConversationAction($event, action.run)">{{ action.label }}</button>
+              type="button" role="menuitem" tabindex="-1" :disabled="action.disabled" @click="runConversationAction($event, action.run)">{{ action.label }}</button>
           </AttentionActionMenu>
         </div>
       </Teleport>

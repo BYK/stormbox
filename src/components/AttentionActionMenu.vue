@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { Ellipsis } from '@lucide/vue';
 import { onBeforeUnmount, ref } from 'vue';
+import { useMenuKeyboard } from '../composables/useMenuKeyboard';
 
 import AppDropdown from './AppDropdown.vue';
 
-defineProps<{ label: string }>();
+defineProps<{ label: string; triggerTabindex?: number }>();
 const panel = ref<HTMLElement | null>(null);
+const keyboard = useMenuKeyboard({ menuEl: panel, itemSelector: '[role^="menuitem"]:not(:disabled)' });
 const topLayer = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function';
 let dropdown: HTMLDetailsElement | null = null;
 
@@ -24,7 +26,8 @@ function removeViewportListeners(): void {
 }
 
 function onToggle(event: Event): void {
-  if (!topLayer || !(event.target instanceof HTMLDetailsElement) || !panel.value) return;
+  if (!(event.target instanceof HTMLDetailsElement) || !panel.value) return;
+  if (!topLayer) { keyboard.onToggle(event); return; }
   dropdown = event.target;
   const menu = panel.value;
   if (!dropdown.open) {
@@ -49,6 +52,7 @@ function onToggle(event: Event): void {
   menu.style.top = `${Math.max(margin, opensAbove ? anchor.top - height - gap : anchor.bottom + gap)}px`;
   window.addEventListener('scroll', closeOnViewportChange, true);
   window.addEventListener('resize', closeOnViewportChange);
+  keyboard.onToggle(event);
 }
 
 onBeforeUnmount(removeViewportListeners);
@@ -56,15 +60,17 @@ onBeforeUnmount(removeViewportListeners);
 
 <template>
   <AppDropdown class="attention-action-menu" @toggle="onToggle">
-    <summary class="app-dropdown__summary attention-action-menu__trigger" :aria-label="label" :title="label">
+    <summary class="app-dropdown__summary attention-action-menu__trigger" :aria-label="label" :title="label"
+      aria-haspopup="menu" :tabindex="triggerTabindex" data-message-control>
       <Ellipsis :size="18" aria-hidden="true" />
     </summary>
     <div
       ref="panel"
       class="app-dropdown__menu attention-action-menu__panel"
       :popover="topLayer ? 'manual' : undefined"
-      role="group"
+      role="menu"
       :aria-label="label"
+      @keydown.stop="keyboard.onKeydown"
     >
       <slot />
     </div>

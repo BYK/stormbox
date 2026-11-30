@@ -1218,7 +1218,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
             :delete-action="item.targets.every(canDeleteEntry)" :tag-menu-open="tagPopover?.key === item.key"
             @row-click="(event, button) => clickRow(item, index, event, button)"
             @checkbox-click="selection.handleCheckboxClick(index, $event, 0)"
-            @tag="openTagMenu(item, $event.currentTarget)"
+            @tag="openTagMenu(item, $event)"
             @star="runActions(item.targets, { type: 'star', value: $event })"
             @archive="runActions(item.targets, { type: 'archive' })"
             @delete="runActions(item.targets, { type: 'delete' })"

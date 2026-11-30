@@ -47,7 +47,7 @@ async function seedMessage(page) {
     await cleanupEmail(jmap, id, trash.id);
     throw error;
   }
-  const row = page.locator('.msg-list__items > li').filter({ hasText: subject });
+  const row = page.locator('.msg-list__items > [data-index]').filter({ hasText: subject });
   return { jmap, subject, id, row, trashId: trash.id };
 }
 

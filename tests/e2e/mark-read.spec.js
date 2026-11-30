@@ -92,7 +92,7 @@ test.describe('Mark read/unread e2e', () => {
       }
 
       for (const subject of subjects) {
-        const row = page.locator('.msg-list__items > li').filter({ hasText: subject }).first();
+        const row = page.locator('.msg-list__items > [data-index]').filter({ hasText: subject }).first();
         await row.locator('.msg-list__check input').click();
       }
 

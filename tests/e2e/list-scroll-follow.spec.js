@@ -43,7 +43,7 @@ const STEPS = 25;
 function focusedRowReport(page) {
   return page.evaluate(() => {
     const scroller = document.querySelector('.msg-list__scroller');
-    const focused = document.querySelector('.msg-list__items > li.is-focused');
+    const focused = document.querySelector('.msg-list__items > [data-index].is-focused');
     if (!scroller) return { hasScroller: false };
     const s = scroller.getBoundingClientRect();
     const activeId = scroller.getAttribute('aria-activedescendant');
@@ -83,7 +83,7 @@ function cursorReport(page) {
     const activeId = scroller.getAttribute('aria-activedescendant');
     const active = activeId ? document.getElementById(activeId) : null;
     const selectedCount = document.querySelectorAll(
-      '.msg-list__items > li[aria-selected="true"]',
+      '.msg-list__items > [data-index][aria-selected="true"]',
     ).length;
     const report = {
       hasScroller: true,

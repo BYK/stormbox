@@ -168,7 +168,7 @@ test.describe('Cross-account shared-folder copy', () => {
         .filter({ hasText: SHARED_FOLDER })
         .first();
       await expect(sharedFolder).toBeVisible({ timeout: 30_000 });
-      const sourceRow = page.locator('.msg-list__items > li')
+      const sourceRow = page.locator('.msg-list__items > [data-index]')
         .filter({ hasText: subject })
         .first();
       await sourceRow.dragTo(sharedFolder);

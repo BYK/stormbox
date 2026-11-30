@@ -20,7 +20,10 @@ export function useMenuKeyboard(options: UseMenuKeyboardOptions) {
   function items(): HTMLElement[] {
     return Array.from(
       options.menuEl.value?.querySelectorAll<HTMLElement>(options.itemSelector) ?? [],
-    );
+    ).filter((element) => {
+      const style = getComputedStyle(element);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    });
   }
 
   /** `toggle` handler for the containing `<details>`. */
@@ -28,6 +31,7 @@ export function useMenuKeyboard(options: UseMenuKeyboardOptions) {
     const details = event.currentTarget as HTMLDetailsElement | null;
     if (!details?.open) return;
     void nextTick(() => {
+      if (!details.open) return;
       const list = items();
       (options.initialItem?.(list) ?? list[0])?.focus();
     });

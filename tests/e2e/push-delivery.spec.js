@@ -138,7 +138,7 @@ test.describe('Push delivery to the open Inbox', () => {
     const pushArrivedMs = Date.now() - sendCompletedAt;
     console.log(`[push-delivery] new row visible ${pushArrivedMs}ms after send completed`);
 
-    const newTopIsReal = await page.locator('.msg-list__items > li').first().evaluate(
+    const newTopIsReal = await page.locator('.msg-list__items > [data-index]').first().evaluate(
       (li) => li.dataset.placeholder !== 'true',
     );
     expect(newTopIsReal).toBe(true);

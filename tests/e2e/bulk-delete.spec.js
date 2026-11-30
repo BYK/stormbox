@@ -81,7 +81,7 @@ test.describe('Bulk delete e2e', () => {
       const listScroller = await page.locator('.msg-list__scroller').elementHandle();
 
       for (const subject of subjects) {
-        const row = page.locator('.msg-list__items > li')
+        const row = page.locator('.msg-list__items > [data-index]')
           .filter({ hasText: subject })
           .first();
         await row.locator('.msg-list__check input').click();
@@ -101,7 +101,7 @@ test.describe('Bulk delete e2e', () => {
 
       await expect(page.locator('.message-view__article')).toBeVisible();
       await expect(page.locator('.msg-list')).toHaveClass(/msg-list--card/);
-      await expect(page.locator('.msg-list__items > li.is-focused')).toHaveCount(1);
+      await expect(page.locator('.msg-list__items > [data-index].is-focused')).toHaveCount(1);
       expect(await listHeader.evaluate((element) => element.isConnected)).toBe(true);
       expect(await listScroller.evaluate((element) => element.isConnected)).toBe(true);
 
@@ -111,7 +111,7 @@ test.describe('Bulk delete e2e', () => {
         let component = list.__vueParentComponent;
         while (component && !component.setupState?.virtualItems) component = component.parent;
         const expected = component?.setupState.virtualItems;
-        const actual = [...list.querySelectorAll('.msg-list__items > li')];
+        const actual = [...list.querySelectorAll('.msg-list__items > [data-index]')];
         if (!expected?.length || actual.length !== expected.length) return false;
         const ids = actual.map((row) => row.id).filter(Boolean);
         return new Set(ids).size === ids.length

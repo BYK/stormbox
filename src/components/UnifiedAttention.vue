@@ -703,6 +703,7 @@ onBeforeUnmount(() => {
         :error="error"
         :status="statusText"
         :filter="currentFilter"
+        :search-active="Boolean(search?.trim())"
         :inline-reading="inPlace"
         :open-bundle-id="activeBundle?.id"
         :open-message="reading?.message"
@@ -734,8 +735,8 @@ onBeforeUnmount(() => {
             <AttentionActionMenu label="Smart Inbox options">
               <button
                 class="app-dropdown__item"
-                type="button"
-                role="checkbox"
+                type="button" tabindex="-1"
+                role="menuitemcheckbox"
                 :aria-checked="inlineReading"
                 @click="closeContainingDropdown($event, true); inlineReading = !inlineReading"
               >
@@ -744,7 +745,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 class="app-dropdown__item"
-                type="button"
+                type="button" tabindex="-1" role="menuitem"
                 :disabled="loading || !online"
                 @click="closeContainingDropdown($event, true); manageImap = true"
               >
@@ -754,7 +755,7 @@ onBeforeUnmount(() => {
               <button
                 v-if="cache.paired && pushKey"
                 class="app-dropdown__item"
-                type="button"
+                type="button" tabindex="-1" role="menuitem"
                 :disabled="pushBusy || !online"
                 @click="closeContainingDropdown($event, true); togglePush()"
               >
@@ -763,7 +764,7 @@ onBeforeUnmount(() => {
               </button>
               <button
                 class="app-dropdown__item"
-                type="button"
+                type="button" tabindex="-1" role="menuitem"
                 :title="localModelEnabled ? 'Use rules only' : 'Download multilingual E5 and rank on this device'"
                 @click="closeContainingDropdown($event, true); localModelEnabled = !localModelEnabled"
               >

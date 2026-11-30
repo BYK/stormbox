@@ -111,6 +111,7 @@ onUnmounted(unlisten);
     :class="{ 'app-dropdown--disabled': disabled }"
     :data-dropdown-group="group"
     @toggle="onToggle"
+    @keydown.capture="onEscape"
     @click.capture="onClickCapture"
   >
     <slot />

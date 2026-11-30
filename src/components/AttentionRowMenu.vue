@@ -86,7 +86,7 @@ function snooze(until: number) {
       </AppIconButton>
     </template>
     <AttentionActionMenu class="attention-row-menu" :label="label ?? 'Message actions'">
-      <button v-if="stackAction" class="app-dropdown__item" type="button"
+      <button v-if="stackAction" class="app-dropdown__item" type="button" tabindex="-1" role="menuitem"
         @click="closeContainingDropdown($event, true); emit('toggle-stack')">
         <Layers :size="16" aria-hidden="true" />
         {{ stackAction }}
@@ -94,7 +94,7 @@ function snooze(until: number) {
       <button
         v-if="canTag"
         class="app-dropdown__item"
-        type="button"
+        type="button" tabindex="-1" role="menuitem"
         aria-haspopup="dialog"
         :disabled="disabled"
         @click="chooseTag"
@@ -104,9 +104,10 @@ function snooze(until: number) {
       </button>
       <button
         class="app-dropdown__item"
-        type="button"
-        aria-label="Star"
-        :aria-pressed="flagged"
+        type="button" tabindex="-1"
+        :aria-label="flagged ? 'Unstar' : 'Star'"
+        role="menuitemcheckbox"
+        :aria-checked="flagged"
         :disabled="disabled"
         @click="chooseAction($event, { type: 'star', value: !flagged })"
       >
@@ -115,7 +116,7 @@ function snooze(until: number) {
       </button>
       <button
         class="app-dropdown__item"
-        type="button"
+        type="button" tabindex="-1" role="menuitem"
         :disabled="disabled"
         @click="chooseAction($event, { type: 'seen', value: unread })"
       >
@@ -125,7 +126,7 @@ function snooze(until: number) {
       <button
         v-if="canArchive"
         class="app-dropdown__item"
-        type="button"
+        type="button" tabindex="-1" role="menuitem"
         :disabled="disabled"
         @click="chooseAction($event, { type: 'archive' })"
       >
@@ -135,7 +136,7 @@ function snooze(until: number) {
       <button
         v-if="canJunk"
         class="app-dropdown__item"
-        type="button"
+        type="button" tabindex="-1" role="menuitem"
         :disabled="disabled"
         @click="chooseAction($event, { type: 'junk' })"
       >
@@ -146,7 +147,7 @@ function snooze(until: number) {
         v-if="canTrash"
         class="app-dropdown__item"
         :class="{ 'attention-row-actions__overflow-fallback': quick }"
-        type="button"
+        type="button" tabindex="-1" role="menuitem"
         :disabled="disabled"
         @click="chooseAction($event, { type: 'trash' })"
       >
@@ -155,16 +156,16 @@ function snooze(until: number) {
       </button>
       <template v-if="bundle">
         <button v-if="canSnooze" class="app-dropdown__item" :class="{ 'attention-row-actions__overflow-fallback': quick }"
-          type="button" aria-haspopup="dialog" @click="openSnooze">
+          type="button" tabindex="-1" role="menuitem" aria-haspopup="dialog" @click="openSnooze">
           <Clock :size="16" aria-hidden="true" />
           Snooze
         </button>
         <template v-if="!quick">
-          <button v-if="handled" class="app-dropdown__item" type="button" @click="emit('restore', bundle, $event)">
+          <button v-if="handled" class="app-dropdown__item" type="button" tabindex="-1" role="menuitem" @click="emit('restore', bundle, $event)">
             <RotateCcw :size="16" aria-hidden="true" />
             {{ restoreLabel }}
           </button>
-          <button v-else class="app-dropdown__item" type="button" @click="emit('done', bundle, $event)">
+          <button v-else class="app-dropdown__item" type="button" tabindex="-1" role="menuitem" @click="emit('done', bundle, $event)">
             <Check :size="16" aria-hidden="true" />
             Mark bundle done
           </button>

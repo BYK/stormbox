@@ -65,7 +65,7 @@ test('Attention reads JMAP and IMAP and retains triage state and a downloaded bo
     await expect(jmapRow).toHaveCount(0);
     await page.getByRole('button', { name: /^Done/ }).click();
     await expect(jmapRow).toBeVisible();
-    await page.getByRole('button', { name: /^Needs attention/ }).click();
+    await page.getByRole('button', { name: /^Attention \d/ }).click();
     await imapRow.locator('.msg-list__open').click();
     await expect(page.getByText(imapText)).toBeVisible();
   } finally {

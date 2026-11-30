@@ -118,7 +118,7 @@ export class StormboxPage {
     this.giveFeedbackButton = this.headerAction('link', /give feedback/i);
     this.switchToDarkModeButton = this.headerAction('button', /switch to dark mode/i);
     this.switchToLightModeButton = this.headerAction('button', /switch to light mode/i);
-    this.accountMenuButton = page.locator('.account-menu__button[aria-label="Open account menu"]');
+    this.accountMenuButton = page.locator('.account-menu__button');
     this.accountMenuIdentity = page.locator('.account-menu__identity .account-menu__email');
     this.accountSettingsMenuItem = page.getByRole('menuitem', { name: /account settings/i });
     this.logOutMenuItem = page.getByRole('menuitem', { name: /log out/i });

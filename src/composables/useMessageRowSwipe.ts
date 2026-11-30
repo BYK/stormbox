@@ -1,4 +1,4 @@
-import { useEventListener } from '@vueuse/core';
+import { useEventListener, useMediaQuery } from '@vueuse/core';
 import { inject, provide, ref, type InjectionKey } from 'vue';
 
 export const SWIPE_ACTION_WIDTH = 64;
@@ -48,6 +48,7 @@ export function useMessageRowSwipe() {
 }
 
 export function createMessageRowSwipe() {
+  const compactTouch = useMediaQuery('(max-width: 639px) and (pointer: coarse)');
   const activeKey = ref<string>();
   const offset = ref(0);
   const dragging = ref(false);
@@ -82,7 +83,8 @@ export function createMessageRowSwipe() {
 
     const row = targetRow(event.target);
     const key = row?.dataset.messageRowSwipe;
-    if (!row || row !== event.currentTarget || key === undefined || event.target.closest('.msg-list__item')?.parentElement !== row) return;
+    const item = event.target.closest('.msg-list__item');
+    if (!row || row !== event.currentTarget || key === undefined || !item || targetRow(item) !== row) return;
     const control = event.target.closest('button, input, select, textarea, a, summary, [contenteditable], [data-message-control]');
     if (control && !control.classList.contains('msg-list__open')) return;
 
@@ -164,7 +166,7 @@ export function createMessageRowSwipe() {
   }
 
   return {
-    activeKey, offset, dragging, armed, close, onClick, pointerdown,
+    compactTouch, activeKey, offset, dragging, armed, close, onClick, pointerdown,
     handlers: { pointermove, pointerup, pointercancel, keydown },
   };
 }

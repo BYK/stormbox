@@ -6,13 +6,14 @@
  * is emitted back to the owner.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Paperclip, Star, Trash2 } from '@lucide/vue';
+import { Mail, MailOpen, Paperclip, Star, Trash2 } from '@lucide/vue';
 
 import archiveIcon from '../assets/icons/tb-folder-archive.svg?raw';
 import type { JmapViewSort } from '../constants/states';
 import { SWIPE_ACTION_WIDTH, useMessageRowSwipe, type MessageSwipeAction, type MessageSwipeOptions } from '../composables/useMessageRowSwipe';
 import { useSenderAvatars } from '../composables/useSenderAvatars';
 import { baseThreadSubject } from '../utils/mail-threads';
+import { closeContainingDropdown } from '../utils/dropdown';
 import {
   ROW_HEIGHT,
   correspondentLabel,
@@ -23,6 +24,7 @@ import {
 } from '../utils/message-row-presentation';
 import { resolveMessageTags, type MessageTagDefinition, type ResolvedTag } from '../utils/message-tags';
 import { isScheduledMessage } from '../utils/scheduled-message';
+import AttentionActionMenu from './AttentionActionMenu.vue';
 import MessageRowSwipeActions from './MessageRowSwipeActions.vue';
 import MessageTagStack from './MessageTagStack.vue';
 
@@ -99,7 +101,7 @@ const emit = defineEmits<{
   (e: 'dragend', event: DragEvent): void;
   (e: 'star', flagged: boolean): void;
   /** Open the tag menu for this row, anchored to the button that raised it. */
-  (e: 'tag', event: MouseEvent): void;
+  (e: 'tag', trigger: HTMLElement, pointer: boolean): void;
   /** A chip was clicked: the owner filters the list to that tag. */
   (e: 'archive'): void;
   (e: 'delete'): void;
@@ -157,6 +159,13 @@ function runSwipeAction(action: MessageSwipeAction) {
   if (railFocused) openButton.value?.focus({ preventScroll: true });
   emit('swipe-action', action, openButton.value);
 }
+
+function openTags(event: MouseEvent) {
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  const trigger = event.currentTarget.closest('details')?.querySelector('summary') ?? event.currentTarget;
+  closeContainingDropdown(event, true);
+  emit('tag', trigger, event.detail > 0);
+}
 const subject = computed(() => props.message.subject || '(no subject)');
 const displaySubject = computed(() => expandedStack.value && props.stackSubject !== undefined
   ? props.stackSubject || '(no subject)' : subject.value);
@@ -177,14 +186,16 @@ const rowLabel = computed(() => [
 </script>
 
 <template>
-  <li
+  <component
+    :is="inFlow ? 'li' : 'div'"
     :id="rowId"
     :data-message-row-swipe="swipeKey"
     :data-index="index"
     :role="inFlow ? undefined : 'row'"
-    :aria-rowindex="index === undefined ? undefined : index + 1"
+    :aria-rowindex="inFlow || index === undefined ? undefined : index + 1"
     :aria-label="inFlow ? undefined : rowLabel"
     :aria-selected="inFlow ? undefined : selected"
+    class="msg-list__row"
     :class="{
       'is-focused': focused,
       'is-cursor': cursor,
@@ -209,163 +220,183 @@ const rowLabel = computed(() => [
     v-on="swipeListeners"
     @click.capture="swipe?.onClick($event)"
   >
-    <div
-      class="msg-list__item"
-      :class="{
-        'msg-list__item--with-controls': hoverActions || $slots.controls,
-        'msg-list__item--in-flow': inFlow,
-        'msg-list__item--stack': hasStack,
-        'msg-list__item--stack-expanded': expandedStack,
-        'msg-list__item--shared-subject': sharedSubject,
-        'has-tag-menu': tagMenuOpen,
-      }"
-      :role="inFlow ? undefined : 'gridcell'"
-      :draggable="draggable && !isScheduledMessage(message)"
-      @click="emit('row-click', $event, openButton)"
-      @dragstart="emit('dragstart', $event)"
-      @dragend="emit('dragend', $event)"
-    >
-      <button
-        ref="openButton"
-        type="button"
-        class="msg-list__open"
-        data-message-control
-        :tabindex="controlTabIndex"
-        :aria-current="inFlow && focused ? true : undefined"
-        :aria-expanded="expanded"
-        :aria-controls="readerControls"
-        :aria-label="`Open ${rowKind}: ${rowTitle}${isUnread ? ', unread' : ''}`"
-        :title="expandedStack ? `Open conversation: ${displaySubject}` : context ? preview : undefined"
-      />
-      <div v-if="selectable" class="msg-list__state">
-        <label class="msg-list__check" draggable="false" @click.stop>
-          <input
-            type="checkbox"
-            data-message-control
-            :tabindex="controlTabIndex"
-            :aria-label="`Select ${rowKind}: ${rowTitle}`"
-            :checked="selected"
-            :indeterminate.prop="Boolean(selectionMixed)"
-            @click="emit('checkbox-click', $event)"
-          />
-        </label>
-      </div>
+    <div class="msg-list__row-content" :class="{ 'msg-list__row-content--in-flow': inFlow }" :role="inFlow ? undefined : 'gridcell'">
       <div
-        v-if="!expandedStack"
-        class="msg-list__avatar"
-        :class="{ 'msg-list__avatar--unread': isUnread }"
-        :style="avatar.style"
-        aria-hidden="true"
+        class="msg-list__item"
+        :class="{
+          'msg-list__item--with-controls': hoverActions || $slots.controls,
+          'msg-list__item--in-flow': inFlow,
+          'msg-list__item--stack': hasStack,
+          'msg-list__item--stack-expanded': expandedStack,
+          'msg-list__item--shared-subject': sharedSubject,
+          'has-tag-menu': tagMenuOpen,
+        }"
+        :draggable="draggable && !isScheduledMessage(message)"
+        @click="emit('row-click', $event, openButton)"
+        @dragstart="emit('dragstart', $event)"
+        @dragend="emit('dragend', $event)"
       >
-        <img
-          v-if="avatar.imageUrl"
-          class="msg-list__avatar-image"
-          :src="avatar.imageUrl"
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerpolicy="no-referrer"
-          @error="onAvatarError(correspondent)"
+        <button
+          ref="openButton"
+          type="button"
+          class="msg-list__open"
+          data-message-control
+          :tabindex="controlTabIndex"
+          :aria-current="inFlow && focused ? true : undefined"
+          :aria-expanded="expanded"
+          :aria-controls="readerControls"
+          :aria-label="`Open ${rowKind}: ${rowTitle}${isUnread ? ', unread' : ''}`"
+          :title="expandedStack ? `Open conversation: ${displaySubject}` : context ? preview : undefined"
         />
-        <span>{{ avatar.initials }}</span>
-      </div>
-      <div class="msg-list__content">
-        <div class="msg-list__summary">
-          <span v-if="!expandedStack" class="msg-list__from">{{ label }}</span>
-          <span v-if="!sharedSubject" class="msg-list__subject">{{ displaySubject }}</span>
-          <span v-if="!expandedStack" class="msg-list__icons">
-            <Star v-if="isFlagged" :size="13" :stroke-width="2" class="msg-list__star" />
-            <Paperclip v-if="Number(message.has_attachment) === 1" :size="13" :stroke-width="1.75" class="msg-list__attach" />
-            <MessageTagStack
-              v-if="tags.length > 0"
-              :tags="tags"
-              :title="tagStackLabel"
-              data-row-tags
+        <div v-if="selectable" class="msg-list__state">
+          <label class="msg-list__check" draggable="false" @click.stop>
+            <input
+              type="checkbox"
+              data-message-control
+              :tabindex="controlTabIndex"
+              :aria-label="`Select ${rowKind}: ${rowTitle}`"
+              :checked="selected"
+              :indeterminate.prop="Boolean(selectionMixed)"
+              @click="emit('checkbox-click', $event)"
             />
-          </span>
-          <span v-if="!expandedStack" class="msg-list__date">{{ dateText }}</span>
+          </label>
         </div>
-        <p v-if="preview && !expandedStack" class="msg-list__preview">
-          {{ preview }}
-        </p>
-      </div>
-      <div v-if="hoverActions || $slots.controls" class="msg-list__row-controls" draggable="false" @click.stop>
-        <div v-if="hoverActions" class="msg-list__actions">
-          <button
-            type="button"
-            class="msg-list__action msg-list__action--tag"
-            :class="{ 'is-tagged': tags.length > 0 }"
-            :tabindex="controlTabIndex"
-            data-message-control
-            :title="tagStackLabel"
-            :aria-label="tagStackLabel"
-            aria-haspopup="dialog"
-            :aria-expanded="tagMenuOpen"
-            :disabled="actionsDisabled"
-            data-row-tags
-            @click="emit('tag', $event)"
-          >
-            <MessageTagStack :tags="tags" />
-          </button>
-          <button
-            type="button"
-            class="msg-list__action msg-list__action--star"
-            :class="{ 'msg-list__action--starred': isFlagged }"
-            :tabindex="controlTabIndex"
-            data-message-control
-            :title="isFlagged ? 'Unstar' : 'Star'"
-            :aria-label="isFlagged ? 'Unstar' : 'Star'"
-            :aria-pressed="isFlagged"
-            :disabled="actionsDisabled"
-            @click="emit('star', !isFlagged)"
-          >
-            <Star :size="17" :stroke-width="1.75" :fill="isFlagged ? '#facc15' : 'none'" />
-          </button>
-          <button
-            v-if="archiveAction"
-            type="button"
-            class="msg-list__action"
-            :tabindex="controlTabIndex"
-            data-message-control
-            title="Archive"
-            aria-label="Archive"
-            :disabled="actionsDisabled"
-            @click="emit('archive')"
-          >
-            <span class="msg-list__action-icon--folder" aria-hidden="true" v-html="archiveIcon" />
-          </button>
-          <button
-            v-if="deleteAction"
-            type="button"
-            class="msg-list__action msg-list__action--danger"
-            :tabindex="controlTabIndex"
-            data-message-control
-            title="Delete"
-            aria-label="Delete"
-            :disabled="actionsDisabled"
-            @click="emit('delete')"
-          >
-            <Trash2 :size="18" :stroke-width="1.65" />
-          </button>
+        <div
+          v-if="!expandedStack"
+          class="msg-list__avatar"
+          :class="{ 'msg-list__avatar--unread': isUnread }"
+          :style="avatar.style"
+          aria-hidden="true"
+        >
+          <img
+            v-if="avatar.imageUrl"
+            class="msg-list__avatar-image"
+            :src="avatar.imageUrl"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerpolicy="no-referrer"
+            @error="onAvatarError(correspondent)"
+          />
+          <span>{{ avatar.initials }}</span>
         </div>
-        <slot name="controls" />
+        <div class="msg-list__content">
+          <div class="msg-list__summary">
+            <span v-if="!expandedStack" class="msg-list__from">{{ label }}</span>
+            <span v-if="!sharedSubject" class="msg-list__subject">{{ displaySubject }}</span>
+            <span v-if="!expandedStack" class="msg-list__icons">
+              <Star v-if="isFlagged" :size="13" :stroke-width="2" class="msg-list__star" />
+              <Paperclip v-if="Number(message.has_attachment) === 1" :size="13" :stroke-width="1.75" class="msg-list__attach" />
+              <MessageTagStack
+                v-if="tags.length > 0"
+                :tags="tags"
+                :title="tagStackLabel"
+                data-row-tags
+              />
+            </span>
+            <span v-if="!expandedStack" class="msg-list__date">{{ dateText }}</span>
+          </div>
+          <p v-if="preview && !expandedStack" class="msg-list__preview">
+            {{ preview }}
+          </p>
+        </div>
+        <div v-if="hoverActions || $slots.controls" class="msg-list__row-controls" draggable="false" @click.stop>
+          <div v-if="hoverActions" class="msg-list__actions">
+            <button
+              type="button"
+              class="msg-list__action msg-list__action--tag"
+              :class="{ 'is-tagged': tags.length > 0 }"
+              :tabindex="controlTabIndex"
+              data-message-control
+              :title="tagStackLabel"
+              :aria-label="tagStackLabel"
+              aria-haspopup="dialog"
+              :aria-expanded="tagMenuOpen"
+              :disabled="actionsDisabled"
+              data-row-tags
+              @click="openTags"
+            >
+              <MessageTagStack :tags="tags" />
+            </button>
+            <button
+              type="button"
+              class="msg-list__action msg-list__action--star"
+              :class="{ 'msg-list__action--starred': isFlagged }"
+              :tabindex="controlTabIndex"
+              data-message-control
+              :title="isFlagged ? 'Unstar' : 'Star'"
+              :aria-label="isFlagged ? 'Unstar' : 'Star'"
+              :aria-pressed="isFlagged"
+              :disabled="actionsDisabled"
+              @click="emit('star', !isFlagged)"
+            >
+              <Star :size="17" :stroke-width="1.75" :fill="isFlagged ? '#facc15' : 'none'" />
+            </button>
+            <button
+              v-if="archiveAction"
+              type="button"
+              class="msg-list__action"
+              :tabindex="controlTabIndex"
+              data-message-control
+              title="Archive"
+              aria-label="Archive"
+              :disabled="actionsDisabled"
+              @click="emit('archive')"
+            >
+              <span class="msg-list__action-icon--folder" aria-hidden="true" v-html="archiveIcon" />
+            </button>
+            <button
+              v-if="deleteAction"
+              type="button"
+              class="msg-list__action msg-list__action--danger"
+              :tabindex="controlTabIndex"
+              data-message-control
+              title="Delete"
+              aria-label="Delete"
+              :disabled="actionsDisabled"
+              @click="emit('delete')"
+            >
+              <Trash2 :size="18" :stroke-width="1.65" />
+            </button>
+            <AttentionActionMenu v-if="swipe?.compactTouch.value" class="msg-list__mobile-menu" label="Message actions" :trigger-tabindex="controlTabIndex">
+              <button type="button" class="app-dropdown__item" role="menuitem" tabindex="-1" aria-haspopup="dialog"
+                :disabled="actionsDisabled" @click="openTags">
+                <MessageTagStack :tags="tags" /> Tags
+              </button>
+              <button v-if="swipeActions" type="button" class="app-dropdown__item" role="menuitem" tabindex="-1"
+                :disabled="actionsDisabled" @click="closeContainingDropdown($event, true); emit('swipe-action', isUnread ? 'read' : 'unread', openButton)">
+                <component :is="isUnread ? MailOpen : Mail" :size="16" aria-hidden="true" />
+                {{ isUnread ? 'Mark as read' : 'Mark as unread' }}
+              </button>
+              <button v-if="archiveAction" type="button" class="app-dropdown__item" role="menuitem" tabindex="-1"
+                :disabled="actionsDisabled" @click="closeContainingDropdown($event, true); emit('archive')">
+                <span class="msg-list__action-icon--folder" aria-hidden="true" v-html="archiveIcon" /> Archive
+              </button>
+              <button v-if="deleteAction" type="button" class="app-dropdown__item" role="menuitem" tabindex="-1"
+                :disabled="actionsDisabled" @click="closeContainingDropdown($event, true); emit('delete')">
+                <Trash2 :size="16" aria-hidden="true" /> Delete
+              </button>
+            </AttentionActionMenu>
+          </div>
+          <slot name="controls" />
+        </div>
       </div>
+      <MessageRowSwipeActions v-if="swiping && swipe && swipeActions"
+        :reveal-actions="swipeActions.reveal" :full-action="swipe.armed.value ? swipeActions.full : undefined"
+        :dragging="swipe.dragging.value" @action="runSwipeAction" />
+      <div v-if="hasStack" class="msg-list__stack-edge" :class="{
+        'msg-list__stack-edge--expanded': expandedStack,
+        'msg-list__stack-edge--deep': (conversationCount ?? 0) > 2,
+      }">
+        <button type="button" class="msg-list__stack-toggle" data-message-control
+          :aria-label="readingStack ? 'Collapse conversation' : `${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
+          :title="readingStack ? 'Collapse conversation' : `${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
+          :aria-expanded="expandedStack" :aria-controls="readingStack ? readerControls : stackControls"
+          @click.stop="readingStack ? emit('row-click', $event, openButton) : emit('toggle-stack')" />
+      </div>
+      <slot name="after-row" />
     </div>
-    <MessageRowSwipeActions v-if="swiping && swipe && swipeActions"
-      :reveal-actions="swipeActions.reveal" :full-action="swipe.armed.value ? swipeActions.full : undefined"
-      :dragging="swipe.dragging.value" :role="inFlow ? undefined : 'gridcell'" @action="runSwipeAction" />
-    <div v-if="hasStack" class="msg-list__stack-edge" :class="{
-      'msg-list__stack-edge--expanded': expandedStack,
-      'msg-list__stack-edge--deep': (conversationCount ?? 0) > 2,
-    }">
-      <button type="button" class="msg-list__stack-toggle" data-message-control
-        :aria-label="readingStack ? 'Collapse conversation' : `${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
-        :title="readingStack ? 'Collapse conversation' : `${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
-        :aria-expanded="expandedStack" :aria-controls="readingStack ? readerControls : stackControls"
-        @click.stop="readingStack ? emit('row-click', $event, openButton) : emit('toggle-stack')" />
-    </div>
-    <slot name="after-row" />
-  </li>
+  </component>
 </template>
 
 <style scoped>
@@ -374,21 +405,24 @@ const rowLabel = computed(() => [
  * checkbox itself; we tint the row very softly so the user can scan
  * a column of selected rows without it competing with the "what
  * am I reading" highlight. */
-.msg-list__items li.is-focused > .msg-list__item { background: var(--rowActive); }
-.msg-list__items li.is-selected > .msg-list__item {
+.msg-list__items .msg-list__row.is-focused > .msg-list__row-content > .msg-list__item { background: var(--rowActive); }
+.msg-list__items .msg-list__row.is-selected > .msg-list__row-content > .msg-list__item {
   background: color-mix(in srgb, var(--accent) 6%, var(--panel));
 }
-.msg-list__items li.is-selected.is-focused > .msg-list__item {
+.msg-list__items .msg-list__row.is-selected.is-focused > .msg-list__row-content > .msg-list__item {
   background: var(--rowActive);
 }
-.msg-list__items li.is-dragging > .msg-list__item {
+.msg-list__items .msg-list__row.is-dragging > .msg-list__row-content > .msg-list__item {
   opacity: 0.55;
 }
-.msg-list__items li.is-unread > .msg-list__item .msg-list__from,
-.msg-list__items li.is-unread > .msg-list__item .msg-list__subject {
+.msg-list__items .msg-list__row.is-unread > .msg-list__row-content > .msg-list__item .msg-list__from,
+.msg-list__items .msg-list__row.is-unread > .msg-list__row-content > .msg-list__item .msg-list__subject {
   font-weight: 600;
   color: var(--text);
 }
+
+.msg-list__row-content { height: 100%; }
+.msg-list__row-content--in-flow { display: contents; }
 
 .msg-list__item {
   --row-padding-block: 7px;
@@ -428,25 +462,25 @@ const rowLabel = computed(() => [
   padding-block-start: 10px;
 }
 .msg-list__row--nested { margin-inline-start: 14px; border-inline-start: 1px solid var(--border); }
-[data-message-row-swipe] > .msg-list__item {
+[data-message-row-swipe] > .msg-list__row-content > .msg-list__item {
   transition: background .06s ease, translate 150ms ease-out;
 }
-[data-message-row-swipe] > .msg-list__item > .msg-list__open { touch-action: pan-y pinch-zoom; }
+[data-message-row-swipe] > .msg-list__row-content > .msg-list__item > .msg-list__open { touch-action: pan-y pinch-zoom; }
 .msg-list__row--swiping {
   position: relative;
   overflow-x: clip;
 }
 .msg-list__row--swiping.msg-list__row--stack { --swipe-card-inset: 10px; }
-.msg-list__row--swiping > .msg-list__item {
+.msg-list__row--swiping > .msg-list__row-content > .msg-list__item {
   z-index: 1;
   translate: calc(-1 * var(--swipe-offset));
   background: var(--panel);
 }
-.msg-list__row--swiping.is-focused > .msg-list__item { background: var(--rowActive); }
-.msg-list__row--swiping > .msg-list__item .msg-list__row-controls { visibility: hidden; }
-.msg-list__row--swipe-dragging > .msg-list__item { transition: none; }
+.msg-list__row--swiping.is-focused > .msg-list__row-content > .msg-list__item { background: var(--rowActive); }
+.msg-list__row--swiping > .msg-list__row-content > .msg-list__item .msg-list__row-controls { visibility: hidden; }
+.msg-list__row--swipe-dragging > .msg-list__row-content > .msg-list__item { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  [data-message-row-swipe] > .msg-list__item { transition: none; }
+  [data-message-row-swipe] > .msg-list__row-content > .msg-list__item { transition: none; }
 }
 .msg-list__item.msg-list__item--stack {
   min-height: calc(var(--message-stack-height) - 10px);
@@ -483,14 +517,24 @@ const rowLabel = computed(() => [
 .msg-list__stack-toggle {
   position: absolute;
   z-index: 1;
-  inset: 0 12px auto;
-  height: 10px;
+  inset: 0 0 auto;
+  width: 48px;
+  height: 24px;
+  margin-inline: auto;
   padding: 0;
   border: 0;
-  border-radius: 6px 6px 0 0;
+  border-radius: 6px;
   background: transparent;
   cursor: pointer;
   pointer-events: auto;
+}
+.msg-list__stack-toggle::before {
+  content: '';
+  position: absolute;
+  inset: 3px 15px auto;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--muted);
 }
 .msg-list__stack-toggle:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .msg-list__stack-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -609,9 +653,10 @@ const rowLabel = computed(() => [
 .msg-list__action--starred, .msg-list__action--starred:hover { color: var(--folder-icon-color); }
 .msg-list__action--danger:hover:where(:not(:disabled)) { background: var(--error-bg); color: var(--error-fg); }
 .msg-list__action:disabled { opacity: 0.35; cursor: default; }
+.msg-list__mobile-menu { display: none; }
 @media (max-width: 639px) and (pointer: coarse) {
   /* Leave both edges available for the browser and the mobile column scroller. */
-  [data-message-row-swipe] > .msg-list__item > .msg-list__open { clip-path: inset(0 24px); }
+  [data-message-row-swipe] > .msg-list__row-content > .msg-list__item > .msg-list__open { clip-path: inset(0 24px); }
   .msg-list--card .msg-list__item--stack:not(.msg-list__item--stack-expanded) {
     min-height: var(--message-stack-height);
   }
@@ -621,10 +666,11 @@ const rowLabel = computed(() => [
     --row-touch-action-height: 28px;
   }
   .msg-list__action { min-width: 44px; height: var(--row-touch-action-height, 44px); }
-  .msg-list__action:not(.msg-list__action--star, .msg-list__action--tag) {
+  .msg-list__action:not(.msg-list__action--star) {
     display: none;
   }
-  .msg-list__item:has(.msg-list__actions) .msg-list__summary :is(.msg-list__star, [data-row-tags]) {
+  .msg-list__mobile-menu { display: block; }
+  .msg-list__item:has(.msg-list__actions) .msg-list__summary .msg-list__star {
     visibility: hidden;
   }
 }
@@ -671,8 +717,8 @@ const rowLabel = computed(() => [
 }
 
 .msg-list__item:hover .msg-list__check,
-.msg-list__items li.is-selected > .msg-list__item .msg-list__check,
-.msg-list__items li.is-partially-selected > .msg-list__item .msg-list__check {
+.msg-list__items .msg-list__row.is-selected > .msg-list__row-content > .msg-list__item .msg-list__check,
+.msg-list__items .msg-list__row.is-partially-selected > .msg-list__row-content > .msg-list__item .msg-list__check {
   opacity: 1;
 }
 .msg-list__avatar {
@@ -779,7 +825,7 @@ const rowLabel = computed(() => [
 @media (hover: hover) and (min-width: 640px) {
   .msg-list__check input { justify-self: center; align-self: center; }
   .msg-list__item:has(.msg-list__check):is(:hover, :focus-within) .msg-list__avatar,
-  li:is(.is-selected, .is-partially-selected) .msg-list__item:has(.msg-list__check) .msg-list__avatar {
+  .msg-list__row:is(.is-selected, .is-partially-selected) .msg-list__item:has(.msg-list__check) .msg-list__avatar {
     opacity: 0.2;
   }
 }

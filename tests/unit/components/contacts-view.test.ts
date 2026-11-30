@@ -449,7 +449,7 @@ describe('ContactsView directory shell', () => {
 
       target.querySelector<HTMLButtonElement>('.contacts-rail__trash')?.click();
       await settle();
-      expect(wrapper.get('[role="listbox"]').attributes('aria-label')).toBe('Trash');
+      expect(wrapper.get('.contacts__list').attributes('aria-label')).toBe('Trash');
       expect(wrapper.emitted('detailVisibleChange')?.at(-1)).toEqual([false]);
     } finally {
       target.remove();

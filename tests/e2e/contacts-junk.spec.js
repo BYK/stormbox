@@ -310,7 +310,7 @@ test.describe('Contacts + Junk whitelist e2e', () => {
 
       // Multi-select all three via the checkbox column (no preview open).
       for (const { subject } of cases) {
-        await page.locator('.msg-list__items > li')
+        await page.locator('.msg-list__items > [data-index]')
           .filter({ hasText: subject })
           .first()
           .locator('.msg-list__check input')

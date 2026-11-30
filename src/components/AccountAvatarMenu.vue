@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { onClickOutside } from '@vueuse/core';
 import { CircleUserRound, ListFilter, LogOut, Settings } from '@lucide/vue';
 
 import { useAuthStore } from '../stores/auth-store';
 import { ACCOUNTS_URL, SUPPORT_URL } from '../defines';
 import { senderAvatarStyle, senderInitials } from '../utils/sender-avatar';
 import supportIcon from '../assets/icons/tb-support.svg?raw';
+import { useMenuKeyboard } from '../composables/useMenuKeyboard';
+import { closeContainingDropdown } from '../utils/dropdown';
+import AppDropdown from './AppDropdown.vue';
 
 const authStore = useAuthStore();
 const emit = defineEmits<{
@@ -14,7 +16,8 @@ const emit = defineEmits<{
   showMailRules: [];
 }>();
 
-const detailsEl = ref<HTMLDetailsElement | null>(null);
+const menuEl = ref<HTMLElement | null>(null);
+const { onToggle, onKeydown } = useMenuKeyboard({ menuEl, itemSelector: '[role="menuitem"]' });
 
 const identityLabel = computed(
   () => authStore.username || authStore.serverHostname || '',
@@ -23,68 +26,58 @@ const identityLabel = computed(
 const initials = computed(() => senderInitials(identityLabel.value));
 const avatarStyle = computed(() => senderAvatarStyle(identityLabel.value));
 
-onClickOutside(detailsEl, () => {
-  if (detailsEl.value?.open) detailsEl.value.open = false;
-});
-
-function onLogout() {
-  if (detailsEl.value) detailsEl.value.open = false;
+function onLogout(event: MouseEvent) {
+  closeContainingDropdown(event);
   authStore.logout();
 }
-function closeMenuAndRestoreFocus() {
-  if (detailsEl.value) {
-    detailsEl.value.open = false;
-    detailsEl.value.querySelector('summary')?.focus({ preventScroll: true });
-  }
-}
 
-function onSettings() {
-  closeMenuAndRestoreFocus();
+function onSettings(event: MouseEvent) {
+  closeContainingDropdown(event, true);
   emit('openSettings');
 }
 
-function onShowMailRules() {
-  closeMenuAndRestoreFocus();
+function onShowMailRules(event: MouseEvent) {
+  closeContainingDropdown(event, true);
   emit('showMailRules');
 }
 </script>
 
 <template>
-  <details ref="detailsEl" class="account-menu">
-    <summary class="account-menu__button" aria-label="Open account menu">
+  <AppDropdown class="account-menu" @toggle="onToggle">
+    <summary class="account-menu__button" aria-haspopup="menu" :aria-label="`${initials} · Open account menu`">
       <span class="account-menu__avatar" :style="avatarStyle" aria-hidden="true">
         {{ initials }}
       </span>
     </summary>
-    <div class="account-menu__popover" role="menu">
+    <div ref="menuEl" class="account-menu__popover" role="menu" aria-label="Account menu" @keydown="onKeydown">
       <div class="account-menu__identity">
         <span class="account-menu__avatar account-menu__avatar--large" :style="avatarStyle" aria-hidden="true">
           {{ initials }}
         </span>
         <span class="account-menu__email">{{ identityLabel }}</span>
       </div>
-      <button class="account-menu__item" type="button" role="menuitem" @click="onShowMailRules">
+      <button class="account-menu__item" type="button" tabindex="-1" role="menuitem" @click="onShowMailRules">
         <ListFilter :size="16" :stroke-width="1.75" aria-hidden="true" />
         <span>Mail Rules</span>
       </button>
-      <button class="account-menu__item" type="button" role="menuitem" @click="onSettings">
+      <button class="account-menu__item" type="button" tabindex="-1" role="menuitem" @click="onSettings">
         <Settings :size="16" :stroke-width="1.75" aria-hidden="true" />
         <span>Settings</span>
       </button>
-      <a class="account-menu__item" :href="ACCOUNTS_URL" role="menuitem">
+      <a class="account-menu__item" :href="ACCOUNTS_URL" tabindex="-1" role="menuitem">
         <CircleUserRound :size="16" :stroke-width="1.75" aria-hidden="true" />
         <span>Account Settings</span>
       </a>
-      <a class="account-menu__item" :href="SUPPORT_URL" role="menuitem">
+      <a class="account-menu__item" :href="SUPPORT_URL" tabindex="-1" role="menuitem">
         <span class="account-menu__support-icon" aria-hidden="true" v-html="supportIcon" />
         <span>Contact Support</span>
       </a>
-      <button class="account-menu__item" type="button" role="menuitem" @click="onLogout">
+      <button class="account-menu__item" type="button" tabindex="-1" role="menuitem" @click="onLogout">
         <LogOut :size="16" :stroke-width="1.75" aria-hidden="true" />
         <span>Log Out</span>
       </button>
     </div>
-  </details>
+  </AppDropdown>
 </template>
 
 <style scoped>

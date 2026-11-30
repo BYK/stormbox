@@ -81,7 +81,7 @@ async function expectServerKeyword(jmap, remoteId, keyword, present) {
 }
 
 function rowFor(page, subject) {
-  return page.locator('.msg-list__items > li').filter({ hasText: subject }).first();
+  return page.locator('.msg-list__items > [data-index]').filter({ hasText: subject }).first();
 }
 
 /** The row's tag stack (MK-6.5): its icons carry the keywords, its label the names. */
@@ -278,7 +278,7 @@ test.describe('Tag message e2e', () => {
       const emojiName = `📬${suffix}`;
       const emojiKeyword = await defineTag(page, emojiName);
       await expect.poll(() => readTagKeywords(page, [secondId])).toEqual({ [secondId]: [] });
-      const firstRow = page.locator('.msg-list__items > li').filter({
+      const firstRow = page.locator('.msg-list__items > [data-index]').filter({
         has: page.locator('.msg-list__subject', { hasText: new RegExp(`^${subject}$`) }),
       });
       await firstRow.locator('.msg-list__check input').click();

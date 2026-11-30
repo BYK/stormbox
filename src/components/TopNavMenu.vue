@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { onClickOutside } from '@vueuse/core';
 import {
   Bug, Lightbulb, Menu, Moon, Settings, Sun,
 } from '@lucide/vue';
 
 import { BUG_REPORT_URL, FEEDBACK_URL } from '../defines';
 import { OTHER_PRO_APPS } from '../constants/apps';
+import { useMenuKeyboard } from '../composables/useMenuKeyboard';
+import { closeContainingDropdown } from '../utils/dropdown';
+import AppDropdown from './AppDropdown.vue';
 
 // Compact-layout replacement for the top bar's action cluster and app
 // drawer: below 640px those collapse into this single menu.
@@ -21,38 +23,34 @@ const emit = defineEmits<{
   (event: 'open-settings'): void;
 }>();
 
-const detailsEl = ref<HTMLDetailsElement | null>(null);
+const menuEl = ref<HTMLElement | null>(null);
+const { onToggle, onKeydown } = useMenuKeyboard({ menuEl, itemSelector: '[role="menuitem"]' });
 
-onClickOutside(detailsEl, close);
-
-function close() {
-  if (detailsEl.value?.open) detailsEl.value.open = false;
-}
-
-function onToggleTheme() {
-  close();
+function onToggleTheme(event: MouseEvent) {
+  closeContainingDropdown(event, true);
   emit('toggle-theme');
 }
 
-function onOpenSettings() {
-  close();
+function onOpenSettings(event: MouseEvent) {
+  closeContainingDropdown(event, true);
   emit('open-settings');
 }
 </script>
 
 <template>
-  <details ref="detailsEl" class="top-nav-menu" @keydown.escape="close">
-    <summary class="quick-filter__action top-nav-menu__button" aria-label="Open menu" title="Menu">
+  <AppDropdown class="top-nav-menu" @toggle="onToggle">
+    <summary class="quick-filter__action top-nav-menu__button" aria-haspopup="menu" aria-label="Open menu" title="Menu">
       <Menu :size="18" :stroke-width="1.75" aria-hidden="true" />
     </summary>
-    <div class="top-nav-menu__popover" role="menu">
+    <div ref="menuEl" class="top-nav-menu__popover" role="menu" aria-label="Main menu" @keydown="onKeydown">
       <a
         class="top-nav-menu__item"
         :href="BUG_REPORT_URL"
         target="_blank"
         rel="noopener noreferrer"
         role="menuitem"
-        @click="close"
+        tabindex="-1"
+        @click="closeContainingDropdown($event, true)"
       >
         <Bug :size="18" :stroke-width="1.75" aria-hidden="true" />
         <span>Report a bug</span>
@@ -63,7 +61,8 @@ function onOpenSettings() {
         target="_blank"
         rel="noopener noreferrer"
         role="menuitem"
-        @click="close"
+        tabindex="-1"
+        @click="closeContainingDropdown($event, true)"
       >
         <Lightbulb :size="18" :stroke-width="1.75" aria-hidden="true" />
         <span>Give feedback</span>
@@ -73,6 +72,7 @@ function onOpenSettings() {
         type="button"
         role="menuitem"
         data-settings-menuitem
+        tabindex="-1"
         @click="onOpenSettings"
       >
         <Settings :size="18" :stroke-width="1.75" aria-hidden="true" />
@@ -83,6 +83,7 @@ function onOpenSettings() {
         class="top-nav-menu__item"
         type="button"
         role="menuitem"
+        tabindex="-1"
         @click="onToggleTheme"
       >
         <Sun v-if="theme === 'dark'" :size="18" :stroke-width="1.75" aria-hidden="true" />
@@ -98,13 +99,14 @@ function onOpenSettings() {
         target="_blank"
         rel="noopener noreferrer"
         role="menuitem"
-        @click="close"
+        tabindex="-1"
+        @click="closeContainingDropdown($event, true)"
       >
         <img :src="app.icon" class="top-nav-menu__app-icon" alt="" aria-hidden="true" />
         <span>{{ app.name }}</span>
       </a>
     </div>
-  </details>
+  </AppDropdown>
 </template>
 
 <style scoped>
