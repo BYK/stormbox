@@ -117,12 +117,12 @@ const sidebarLabel = computed(() =>
   space.value === 'contacts' ? 'address book list' : 'folder list');
 const quickFilterQuery = ref('');
 const quickFilterPlaceholder = computed(() =>
-  space.value === 'contacts' ? 'Filter contacts or identities' : 'Filter messages',
+  space.value === 'contacts' ? 'Filter contacts or identities' : 'Filter local mail',
 );
 const quickFilterAriaLabel = computed(() =>
   space.value === 'contacts'
     ? 'Filter contacts or identities by name or email address'
-    : 'Quick Filter messages by from, to, or subject',
+    : 'Filter local mail by sender, recipient, or subject',
 );
 const shortcutScheme = computed(() => settingsStore.get('shortcutScheme'));
 // The badge shows the scheme's first key; aria lists every binding.
@@ -881,6 +881,7 @@ function unwatchSystemTheme() {
           :aria-label="quickFilterAriaLabel"
           :aria-keyshortcuts="quickFilterAriaShortcut"
           :placeholder="quickFilterPlaceholder"
+          :title="space === 'contacts' ? undefined : 'Filters downloaded mail in this view'"
           autocomplete="off"
           spellcheck="false"
           @input="setQuickFilterQuery"

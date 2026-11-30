@@ -874,7 +874,14 @@ const rowLabel = computed(() => [
   align-items: center;
   row-gap: 0;
 }
-.msg-list__item--stack-expanded .msg-list__subject { display: block; white-space: nowrap; }
+.msg-list__item--stack-expanded .msg-list__subject {
+  display: -webkit-box;
+  margin-block: 4px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 639px) {
   .msg-list__check {

@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   canJunk?: boolean;
   canTag?: boolean;
   quick?: boolean;
+  conversation?: boolean;
   stackAction?: string;
 }>(), { canTrash: true });
 const emit = defineEmits<{
@@ -69,19 +70,19 @@ function snooze(until: number) {
 </script>
 
 <template>
-  <div class="attention-row-actions" :class="{ 'attention-row-actions--quick': quick }">
+  <div class="attention-row-actions" :class="{ 'attention-row-actions--quick': quick && !conversation }">
     <template v-if="bundle && quick">
       <AppIconButton v-if="canTrash" class="attention-row-actions__secondary" danger :disabled="disabled"
-        aria-label="Delete" title="Move to Trash" @click="chooseAction($event, { type: 'trash' })">
+        :aria-label="conversation ? 'Delete conversation' : 'Delete'" title="Move to Trash" @click="chooseAction($event, { type: 'trash' })">
         <Trash2 :size="17" aria-hidden="true" />
       </AppIconButton>
-      <AppIconButton v-if="canSnooze" class="attention-row-actions__secondary" aria-label="Snooze" title="Snooze" aria-haspopup="dialog" @click="openSnooze">
+      <AppIconButton v-if="canSnooze" class="attention-row-actions__secondary" :aria-label="conversation ? 'Snooze conversation' : 'Snooze'" title="Snooze" aria-haspopup="dialog" @click="openSnooze">
         <Clock :size="17" aria-hidden="true" />
       </AppIconButton>
       <AppIconButton v-if="handled" :aria-label="restoreLabel" :title="restoreLabel" @click="emit('restore', bundle, $event)">
         <RotateCcw :size="17" aria-hidden="true" />
       </AppIconButton>
-      <AppIconButton v-else aria-label="Mark done" title="Mark done" @click="emit('done', bundle, $event)">
+      <AppIconButton v-else :aria-label="conversation ? 'Mark conversation done' : 'Mark done'" title="Mark done" @click="emit('done', bundle, $event)">
         <Check :size="17" aria-hidden="true" />
       </AppIconButton>
     </template>
@@ -144,9 +145,9 @@ function snooze(until: number) {
         Move to Junk
       </button>
       <button
-        v-if="canTrash"
+        v-if="canTrash && !conversation"
         class="app-dropdown__item"
-        :class="{ 'attention-row-actions__overflow-fallback': quick }"
+        :class="{ 'attention-row-actions__overflow-fallback': quick && !conversation }"
         type="button" tabindex="-1" role="menuitem"
         :disabled="disabled"
         @click="chooseAction($event, { type: 'trash' })"
@@ -155,7 +156,7 @@ function snooze(until: number) {
         Move to Trash
       </button>
       <template v-if="bundle">
-        <button v-if="canSnooze" class="app-dropdown__item" :class="{ 'attention-row-actions__overflow-fallback': quick }"
+        <button v-if="canSnooze && !conversation" class="app-dropdown__item" :class="{ 'attention-row-actions__overflow-fallback': quick && !conversation }"
           type="button" tabindex="-1" role="menuitem" aria-haspopup="dialog" @click="openSnooze">
           <Clock :size="16" aria-hidden="true" />
           Snooze

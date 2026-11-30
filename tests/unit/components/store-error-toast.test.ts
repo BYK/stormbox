@@ -77,6 +77,31 @@ describe('mail Undo and Retry feedback', () => {
     expect(wrapper.find('.store-error-toast').exists()).toBe(false);
   });
 
+  it('keeps a burst in recent activity without stacking notices or losing older actions', async () => {
+    vi.useFakeTimers();
+    const feedback = useMailActionFeedbackStore();
+    const undo = vi.fn();
+    const retry = vi.fn();
+    const wrapper = mountToast();
+    for (let i = 1; i <= 20; i++) feedback.showFailure(`Failed action ${i}`, retry);
+    feedback.showUndo('Archived “Old”', undo);
+    feedback.showUndo('Archived “New”', vi.fn());
+    await nextTick();
+
+    expect(wrapper.findAll('.store-error-toast__item')).toHaveLength(1);
+    expect(wrapper.get('.store-error-toast__message').text()).toBe('Archived “New”');
+    await wrapper.get('summary[aria-label="Recent activity"]').trigger('click');
+    await wrapper.get('button[aria-label="Undo Archived “Old”"]').trigger('click');
+    await wrapper.get('button[aria-label="Retry Failed action 5"]').trigger('click');
+    expect(undo).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(feedback.entries).toHaveLength(20);
+    expect(wrapper.findAll('.store-error-toast__item')).toHaveLength(1);
+    vi.advanceTimersByTime(MAIL_UNDO_MS);
+    await nextTick();
+    expect(wrapper.get('.store-error-toast__message').text()).toBe('Failed action 20');
+  });
+
   it('preserves a failed retry without restoring other toast actions', async () => {
     const feedback = useMailActionFeedbackStore();
     const retry = vi.fn().mockRejectedValueOnce(new Error('temporary')).mockResolvedValueOnce(undefined);
@@ -146,7 +171,7 @@ describe('StoreErrorToast send progress', () => {
     expect(item.text()).toBe('Sending “Quarterly numbers”…');
     expect(item.find('.store-error-toast__progress').exists()).toBe(true);
     expect(item.find('button').exists()).toBe(false);
-    expect(wrapper.get('.store-error-toast').attributes('role')).toBe('status');
+    expect(wrapper.get('.store-error-toast__message').attributes('role')).toBe('status');
 
     session.sendingScheduledAt = '2026-10-01T12:00:00Z';
     await nextTick();
@@ -244,7 +269,7 @@ describe('StoreErrorToast send progress', () => {
     await nextTick();
 
     const names = (selector: string) => ids.map((id) =>
-      wrapper.get(`[data-session-id="${id}"] ${selector}`).attributes('aria-label'));
+      wrapper.get(`[data-session-id="${id}"] > ${selector}`).attributes('aria-label'));
     const openNames = names('.store-error-toast__action');
     const dismissNames = names('.store-error-toast__dismiss');
     expect(new Set(openNames).size).toBe(2);

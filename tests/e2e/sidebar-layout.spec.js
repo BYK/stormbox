@@ -503,7 +503,8 @@ test.describe('Sidebar layout', () => {
     await loginViaOidc(page);
     await openMessageBySubject(page, subject);
 
-    const metrics = await page.locator('.message-view__metadata').evaluate((metadata) => {
+    await page.getByRole('button', { name: /^Show message details/ }).click();
+    const metrics = await page.locator('.message-view__details').evaluate((metadata) => {
       const fromValue = metadata.querySelector('.message-view__metadata-row:nth-child(1) dd');
       const subjectHeading = metadata.querySelector('.message-view__title h2');
       if (!fromValue || !subjectHeading) {

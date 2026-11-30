@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Archive, Layers, List, Mail, MailOpen, PanelTopOpen, Star, Trash2 } from '@lucide/vue';
+import { Archive, Layers, List, Mail, MailOpen, PanelTopOpen, Star, Tags, Trash2 } from '@lucide/vue';
 import { useElementSize, useMediaQuery, useOnline } from '@vueuse/core';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, useId, watch } from 'vue';
 import type { MailboxRole } from '../constants/states';
@@ -25,7 +25,7 @@ import { useComposeStore } from '../stores/compose-store';
 import { useImapOptimisticActions } from '../stores/imap-optimistic-actions-store';
 import { useMailActionFeedbackStore } from '../stores/mail-action-feedback-store';
 import { useMailStore } from '../stores/mail-store';
-import { GOOGLE_IMAP_RESULTS, GOOGLE_IMAP_RETURN_SPACE, type GoogleImapResult, type ImapAttentionAction, type RelayFolder } from '../sync/backends/imap/attention-relay';
+import { GOOGLE_IMAP_RESULTS, GOOGLE_IMAP_RETURN_SPACE, type GoogleImapResult, type RelayFolder } from '../sync/backends/imap/attention-relay';
 import type { FolderRow, MessageRow } from '../types/db';
 import { folderCapabilities } from '../utils/folder-capabilities';
 import { folderCompare, folderPresentation } from '../utils/folder-presentation';
@@ -35,7 +35,6 @@ import { CARD_LAYOUT_WIDTH, CARD_ROW_HEIGHT, ROW_HEIGHT, conversationRow, corres
 import { tagKeywordsOf } from '../utils/message-tags';
 import { isScheduledMessage } from '../utils/scheduled-message';
 import AppIconButton from './AppIconButton.vue';
-import AttentionRowMenu from './AttentionRowMenu.vue';
 import ConversationReader from './ConversationReader.vue';
 import ConversationMessage, { type ConversationMessageSource } from './ConversationMessage.vue';
 import FolderNode from './FolderNode.vue';
@@ -315,7 +314,8 @@ watch([activeMessageKey, threadReaderOpen], ([key, threaded]) => {
 });
 const conversationMessages = computed(() => conversationEntries.value.map((entry) => ({
   key: entry.key,
-  sender: correspondentLabel(entry.row, folderShowsRecipients({ role: role.value })),
+  sender: correspondentLabel(entry.row, false),
+  from: entry.row.from_text,
   subject: entry.subject,
   preview: entry.row.preview,
   timestamp: entry.receivedAt,
@@ -979,14 +979,17 @@ function startCompose() {
 }
 
 function openTagMenu(row: ListRow | undefined, trigger: EventTarget | null | undefined) {
+  showTagMenu(trigger, row?.key, row?.targets);
+}
+
+function showTagMenu(trigger: EventTarget | null | undefined, key?: string, targets?: readonly ThreadEntry[]) {
   if (!(trigger instanceof HTMLElement)) return;
-  const key = row?.key;
   if (tagPopover.value && tagPopover.value.key === key && tagPopover.value.trigger === trigger) {
     closeTagMenu();
     return;
   }
   const { top, left, width, height } = trigger.getBoundingClientRect();
-  tagPopover.value = { key, targets: row?.targets.map((entry) => entry.key), trigger, anchor: { top, left, width, height } };
+  tagPopover.value = { key, targets: targets?.map((entry) => entry.key), trigger, anchor: { top, left, width, height } };
 }
 
 function closeTagMenu() {
@@ -1025,10 +1028,6 @@ function runSelected(action: MailListAction) {
   void runActions(selectedEntries.value, action);
 }
 
-function runConversationAction(targets: readonly ThreadEntry[], action: ImapAttentionAction) {
-  if (action.type === 'tags') return;
-  void runActions(targets, action.type === 'trash' ? { type: 'delete' } : action);
-}
 
 function toggleSelectAll() {
   if (allSelected.value) selection.selectNone();
@@ -1225,11 +1224,6 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
             @swipe-action="runRowSwipe(item, $event)"
             @toggle-stack="item.stack && toggleThread(item.stack.key)"
           >
-            <template v-if="item.stack && item.key === inlineConversationKey" #controls>
-              <AttentionRowMenu :row="rowPresentation(item)" label="Conversation actions" can-tag
-                :can-archive="item.targets.every(canArchiveEntry)" :can-trash="item.targets.every(canDeleteEntry)"
-                @tag="openTagMenu(item, $event)" @action="runConversationAction(item.targets, $event)" />
-            </template>
             <template #after-row>
               <InlineMailReader v-if="readingInline && inlineAnchorKey === item.key" :id="inlineReaderId">
                 <div :ref="(element) => setInlineTarget(item.key, element)" class="imap-mail__inline-target" />
@@ -1254,6 +1248,11 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
         :back-label="readingInline ? 'Collapse conversation' : undefined"
         @expand="lastExpandedMessageKey = $event" @back="backToList">
         <template #actions>
+          <AppIconButton v-if="!conversationEntries.some((entry) => entry.kind === 'jmap' && isScheduledMessage(entry.row))"
+            title="Tag conversation" aria-label="Tag conversation" aria-haspopup="dialog"
+            @click="showTagMenu($event.currentTarget, activeMessageKey, conversationEntries)">
+            <Tags :size="17" aria-hidden="true" />
+          </AppIconButton>
           <AppIconButton v-if="conversationEntries.some(({ row }) => row.is_flagged === 1)"
             title="Unstar conversation" aria-label="Unstar conversation"
             @click="runActions(conversationEntries, { type: 'star', value: false })"><Star :size="18" fill="#facc15" /></AppIconButton>
@@ -1269,10 +1268,10 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose });
           <AppIconButton v-if="conversationEntries.every(canDeleteEntry)" danger title="Delete conversation" aria-label="Delete conversation"
             @click="runActions(conversationEntries, { type: 'delete' })"><Trash2 :size="18" /></AppIconButton>
         </template>
-        <template #default="{ messageKey, actionsTarget }">
+        <template #default="{ messageKey, subject }">
           <ConversationMessage v-if="conversationSources.has(messageKey)"
             :source="conversationSources.get(messageKey)!" :owner-id="ownerId"
-            :actions-target="actionsTarget"
+            :conversation-subject="subject"
             :repository="repo" :refresh-imap="refreshLocalImap" :maximized="maximized"
             @toggle-maximized="maximized = !maximized" />
         </template>

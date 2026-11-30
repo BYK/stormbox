@@ -214,6 +214,7 @@ test.describe('Reply audience, Cc/Bcc and threading', () => {
       await clickFolder(page, 'Inbox');
       await openMessageBySubject(page, parentSubject);
 
+      await page.getByRole('button', { name: /^Show message details/ }).click();
       // CS-2.7: the audience is visible before replying.
       const ccRow = page.locator('.message-view__metadata-row')
         .filter({ hasText: /^Cc/ });
@@ -420,6 +421,7 @@ test.describe('Reply audience, Cc/Bcc and threading', () => {
       // ...and the detail view shows it from the cached address rows.
       await clickFolder(page, sent.name);
       await openMessageBySubject(page, subject);
+      await page.getByRole('button', { name: /^Show message details/ }).click();
       const bccRow = page.locator('.message-view__metadata-row')
         .filter({ hasText: /^Bcc/ });
       await expect(bccRow, 'the Sent copy should list its Bcc').toHaveCount(1);

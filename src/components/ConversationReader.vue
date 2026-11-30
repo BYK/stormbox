@@ -2,6 +2,7 @@
 export interface ConversationReaderMessage {
   key: string;
   sender: string;
+  from?: string | null;
   subject?: string | null;
   preview?: string | null;
   timestamp: number;
@@ -10,12 +11,13 @@ export interface ConversationReaderMessage {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowReactive, useId, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import { ArrowLeft, ChevronDown } from '@lucide/vue';
 
 import { fmtDate } from '../utils/message-row-presentation';
 import { baseThreadSubject } from '../utils/mail-threads';
 import AppIconButton from './AppIconButton.vue';
+import MessageReaderAvatar from './MessageReaderAvatar.vue';
 
 const props = withDefaults(defineProps<{
   subject: string | null | undefined;
@@ -34,7 +36,6 @@ const id = useId();
 const titleId = `${id}-subject`;
 const stack = ref<HTMLOListElement | null>(null);
 const expanded = ref(new Set<string>());
-const actionTargets = shallowReactive(new Map<string, HTMLElement>());
 const summaryId = (key: string) => `${id}-summary-${encodeURIComponent(key)}`;
 const panelId = (key: string) => `${id}-panel-${encodeURIComponent(key)}`;
 const messages = computed(() => [...props.messages].sort((a, b) => a.timestamp - b.timestamp).map((message) => {
@@ -46,10 +47,6 @@ const messages = computed(() => [...props.messages].sort((a, b) => a.timestamp -
     changedSubject: baseThreadSubject(message.subject) !== baseThreadSubject(props.subject) ? message.subject : undefined,
   };
 }));
-function setActionTarget(key: string, element: unknown) {
-  if (element instanceof HTMLElement) actionTargets.set(key, element);
-  else actionTargets.delete(key);
-}
 function toggleMessage(key: string) {
   if (expanded.value.has(key)) expanded.value.delete(key);
   else {
@@ -78,12 +75,12 @@ watch(() => props.activeKey, async (key) => {
 <template>
   <section class="conversation-reader" :class="{ 'conversation-reader--inline': inline }"
     :aria-labelledby="inline ? undefined : titleId" :aria-label="inline ? subject || '(no subject)' : undefined">
-    <header v-if="!inline" class="conversation-reader__toolbar">
+    <header class="conversation-reader__toolbar" aria-label="Conversation toolbar">
       <AppIconButton :title="backLabel" :aria-label="backLabel" @click="emit('back')">
         <ArrowLeft :size="18" :stroke-width="1.65" aria-hidden="true" />
       </AppIconButton>
-      <h2 :id="titleId" class="conversation-reader__title" :title="subject || undefined">{{ subject || '(no subject)' }}</h2>
-      <div v-if="$slots.actions" class="conversation-reader__actions"><slot name="actions" /></div>
+      <h2 v-if="!inline" :id="titleId" class="conversation-reader__title">{{ subject || '(no subject)' }}</h2>
+      <div v-if="$slots.actions" class="conversation-reader__actions" role="group" aria-label="Conversation actions"><slot name="actions" /></div>
     </header>
 
     <ol ref="stack" class="conversation-reader__stack" role="list" aria-label="Messages in conversation">
@@ -93,23 +90,25 @@ watch(() => props.activeKey, async (key) => {
           <h3 class="conversation-reader__summary-heading">
             <button :id="summaryId(message.key)" type="button" class="conversation-reader__summary"
               :aria-controls="panelId(message.key)" :aria-expanded="expanded.has(message.key)"
+              :aria-label="expanded.has(message.key) ? `Collapse message from ${message.sender || '(no sender)'}` : undefined"
+              :title="expanded.has(message.key) ? 'Collapse message' : undefined"
               @click="toggleMessage(message.key)">
-              <span class="conversation-reader__summary-text">
+              <MessageReaderAvatar v-if="!expanded.has(message.key)" :sender="message.from || message.sender" />
+              <span v-if="!expanded.has(message.key)" class="conversation-reader__summary-text">
                 <span class="conversation-reader__sender" :class="{ 'conversation-reader__sender--unread': message.unread }">
                   {{ message.sender || '(no sender)' }}<span v-if="message.unread" class="conversation-reader__unread-label">, unread</span>
                 </span>
                 <span v-if="message.changedSubject" class="conversation-reader__subject">{{ message.changedSubject }}</span>
                 <span v-if="message.preview && !expanded.has(message.key)" class="conversation-reader__preview">{{ message.preview }}</span>
               </span>
-              <time v-if="message.date" :datetime="message.dateTime" class="conversation-reader__date">{{ message.date }}</time>
+              <time v-if="message.date && !expanded.has(message.key)" :datetime="message.dateTime" class="conversation-reader__date">{{ message.date }}</time>
               <ChevronDown :size="15" aria-hidden="true" class="conversation-reader__chevron" />
             </button>
           </h3>
-          <div v-if="expanded.has(message.key)" :ref="(element) => setActionTarget(message.key, element)" class="conversation-reader__message-actions" />
         </div>
         <div v-show="expanded.has(message.key)" :id="panelId(message.key)"
           class="conversation-reader__detail" :aria-labelledby="summaryId(message.key)" role="region">
-          <slot v-if="expanded.has(message.key)" :message-key="message.key" :actions-target="actionTargets.get(message.key)" />
+          <slot v-if="expanded.has(message.key)" :message-key="message.key" :subject="subject || ''" />
         </div>
       </li>
     </ol>
@@ -127,36 +126,34 @@ watch(() => props.activeKey, async (key) => {
   background: var(--panel);
   color: var(--text);
 }
-.conversation-reader--inline { grid-template-rows: minmax(0, 1fr); }
-
 .conversation-reader__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  column-gap: 6px;
   min-width: 0;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .conversation-reader__title {
-  flex: 1 1 auto;
+  order: 1;
+  flex-basis: 100%;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 1rem;
-  font-weight: 600;
+  padding: 6px 6px 7px;
+  overflow-wrap: anywhere;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
 }
 
 .conversation-reader__actions {
   display: flex;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  gap: 3px;
 }
-
 .conversation-reader__stack {
   display: flex;
   flex-direction: column;
@@ -165,7 +162,7 @@ watch(() => props.activeKey, async (key) => {
   overscroll-behavior-y: contain;
   min-height: 0;
   margin: 0;
-  padding: 8px;
+  padding: 8px 10px;
   list-style: none;
 }
 
@@ -178,20 +175,8 @@ watch(() => props.activeKey, async (key) => {
   background: var(--panel);
 }
 
-.conversation-reader__message--expanded + .conversation-reader__message { margin-block-start: 6px; }
-/* A collapsed card tucks behind the next message in chronological order. */
-.conversation-reader__message:not(.conversation-reader__message--expanded):has(+ .conversation-reader__message) {
-  isolation: isolate;
-  margin-block-end: -6px;
-  margin-inline: 6px;
-  padding-block-end: 6px;
-  background: var(--panel2);
-}
-.conversation-reader__message:not(.conversation-reader__message--expanded):has(
-  + .conversation-reader__message:not(.conversation-reader__message--expanded) + .conversation-reader__message
-) {
-  margin-inline: 12px;
-}
+.conversation-reader__message + .conversation-reader__message { margin-block-start: 6px; }
+.conversation-reader__message:not(.conversation-reader__message--expanded) { background: var(--panel2); }
 
 .conversation-reader__summary-heading {
   flex: 1 1 auto;
@@ -201,18 +186,26 @@ watch(() => props.activeKey, async (key) => {
 }
 .conversation-reader__heading { display: flex; align-items: center; }
 .conversation-reader__message--expanded .conversation-reader__heading {
-  border-bottom: 1px solid var(--border-soft);
-  background: var(--panel2);
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
 }
-.conversation-reader__message-actions { flex: 0 0 auto; padding-inline-end: 8px; }
+.conversation-reader__message--expanded .conversation-reader__summary {
+  justify-content: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 6px;
+}
 
 .conversation-reader__summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 40px;
-  padding: 6px 16px;
+  min-height: 52px;
+  padding: 7px 12px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -277,22 +270,19 @@ watch(() => props.activeKey, async (key) => {
 .conversation-reader__detail { min-width: 0; }
 
 @media (max-width: 639px) {
-  .conversation-reader__toolbar {
-    gap: 4px;
-    padding: 4px 6px;
-  }
-
-  .conversation-reader__summary {
-    gap: 6px;
-    padding-inline: 8px;
-  }
+  .conversation-reader__toolbar { padding: 3px 6px; }
+  .conversation-reader__title { font-size: 16px; }
+  .conversation-reader__stack { padding: 6px; }
+  .conversation-reader__summary { gap: 8px; padding-inline: 8px; }
+  .conversation-reader__message--expanded .conversation-reader__heading { inset-block-start: 3px; }
 }
 
 @media (pointer: coarse) {
-  .conversation-reader__toolbar :deep(.app-icon-button) {
-    width: 44px;
-    height: 44px;
-    flex-basis: 44px;
+  .conversation-reader__toolbar :deep(.app-icon-button),
+  .conversation-reader__message--expanded .conversation-reader__summary {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
   }
 }
 </style>

@@ -563,12 +563,14 @@ it('batches a conversation action and advances the stacked reader after deleting
     const toolbar = wrapper.get('.conversation-reader__toolbar');
     const chooseAction = async (label: string) => {
       await toolbar.get('summary[aria-label="Conversation actions"]').trigger('click');
-      await toolbar.findAll('button').find((button) => button.text() === label)!.trigger('click');
+      const quick = label === 'Snooze' ? 'Snooze conversation' : label;
+      const button = toolbar.find(`button[aria-label="${quick}"]`);
+      await (button.exists() ? button : toolbar.findAll('button').find((item) => item.text() === label)!).trigger('click');
       if (label === 'Snooze') document.querySelector<HTMLButtonElement>('.attention-snooze button[aria-label="1 hour"]')!.click();
       await flushPromises();
     };
-    expect(toolbar.text()).toContain('Mark bundle done');
-    expect(toolbar.text()).toContain('Snooze');
+    expect(toolbar.find('[aria-label="Mark conversation done"]').exists()).toBe(true);
+    expect(toolbar.find('[aria-label="Snooze conversation"]').exists()).toBe(true);
     await chooseAction('Snooze');
     expect(changeAttentionBundleStates).toHaveBeenCalledOnce();
     expect(Object.values(states)[0]).toMatchObject({ disposition: 'snoozed', observed: expect.any(Array) });
@@ -591,15 +593,14 @@ it('batches a conversation action and advances the stacked reader after deleting
     const originalPanel = stack.get(`[id="${summaries[0].attributes('aria-controls')}"]`);
     expect(originalPanel.text()).toContain('Body of message 17');
     const originalCard = stack.findAll('.conversation-reader__message')[0];
-    await originalCard.get('summary[aria-label="Message actions"]').trigger('click');
-    await originalCard.findAll('button').find((button) => button.text() === 'Delete')!.trigger('click');
+    await originalCard.get('button[aria-label="Delete"]').trigger('click');
     await flushPromises();
     expect(mutateAttentionImapMessage).toHaveBeenCalledExactlyOnceWith(
       1, { accountId: 'work', mailbox: 'INBOX', uidValidity: '3', uid: 17 }, { type: 'trash' }, true,
     );
     expect(messages.map(({ uid }) => uid)).toEqual([17, 18]);
     expect(stack.findAll('.conversation-reader__summary')).toHaveLength(1);
-    expect(stack.get('[aria-expanded="true"]').text()).toContain('Follow-up sender');
+    expect(stack.get('.conversation-reader__summary[aria-expanded="true"]').attributes('aria-label')).toContain('Follow-up sender');
     expect(wrapper.find('[aria-label="Message header"]').text()).toContain('Follow-up sender');
 
     gate.resolve();
@@ -664,17 +665,15 @@ it('keeps native conversation selection within the remaining messages and closes
     expect(mail.selectedMessageId).toBe(19);
     const stack = wrapper.get('[aria-label="Messages in conversation"]');
     expect(stack.findAll('.conversation-reader__summary')).toHaveLength(3);
-    await stack.get('summary[aria-label="Message actions"]').trigger('click');
-    await stack.findAll('button').find((button) => button.text() === 'Delete')!.trigger('click');
+    await stack.get('button[aria-label="Delete"]').trigger('click');
     await flushPromises();
     expect(move.mock.calls[0][0]).toEqual([19]);
     expect(mail.selectedMessageId).toBe(18);
-    expect(stack.get('[aria-expanded="true"]').text()).toContain('Sender 18');
+    expect(stack.get('.conversation-reader__summary[aria-expanded="true"]').attributes('aria-label')).toContain('Sender 18');
     expect(stack.text()).toContain('Body of native message 18');
 
     const toolbar = wrapper.get('.conversation-reader__toolbar');
-    await toolbar.get('summary[aria-label="Conversation actions"]').trigger('click');
-    await toolbar.findAll('button').find((button) => button.text() === 'Move to Trash')!.trigger('click');
+    await toolbar.get('button[aria-label="Delete conversation"]').trigger('click');
     await flushPromises();
     expect(move.mock.calls[1][0]).toEqual([18, 17]);
     expect(mail.selectedMessageId).toBeNull();
@@ -801,12 +800,13 @@ it('opens conversations or individual messages under their rows when Read in pla
     expect(head.attributes('aria-controls')).toBe(inline.attributes('id'));
     expect(head.attributes('aria-expanded')).toBe('true');
     expect(inline.find('[aria-label="Messages in conversation"]').exists()).toBe(true);
-    expect(inline.find('.conversation-reader__toolbar').exists()).toBe(false);
+    expect(inline.find('.conversation-reader__toolbar [aria-label="Mark conversation done"]').exists()).toBe(true);
+    expect(inline.find('.conversation-reader__title').exists()).toBe(false);
     expect(row.findAll('summary[aria-label="Conversation actions"]')).toHaveLength(1);
-    expect(inline.get('.conversation-reader__message--expanded .message-view__details').isVisible()).toBe(false);
-    const headerDetails = inline.get('[aria-label="Show message details"]');
+    expect(inline.get('.conversation-reader__message--expanded .message-view__metadata').isVisible()).toBe(false);
+    const headerDetails = inline.get('[aria-label^="Show message details"]');
     await headerDetails.trigger('click');
-    expect(inline.get('.conversation-reader__message--expanded .message-view__details').isVisible()).toBe(true);
+    expect(inline.get('.conversation-reader__message--expanded .message-view__metadata').isVisible()).toBe(true);
     await headerDetails.trigger('click');
     await inline.get('.message-view').trigger('keydown', { ctrlKey: true, key: 'a' });
     expect(wrapper.find('[aria-label="Selection actions"]').exists()).toBe(false);

@@ -24,7 +24,7 @@ const props = defineProps<{
   repository: Repository;
   refreshImap: () => void | Promise<void>;
   maximized: boolean;
-  actionsTarget?: HTMLElement;
+  conversationSubject?: string;
 }>();
 const emit = defineEmits<{ toggleMaximized: [] }>();
 const mailStore = useMailStore();
@@ -107,6 +107,6 @@ watch(jmapId, (id, _old, onCleanup) => {
 
 <template>
   <MessageView v-if="jmapView || imapView" :jmap="jmapView" :imap="imapView"
-    in-conversation :conversation-actions-target="actionsTarget" :show-back="false" :maximized="maximized"
+    in-conversation :conversation-subject="conversationSubject" :show-back="false" :maximized="maximized"
     @toggle-maximized="emit('toggleMaximized')" @imap-action="runImapAction" @imap-compose="imap.composeResponse" />
 </template>

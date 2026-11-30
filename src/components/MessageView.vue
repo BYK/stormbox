@@ -10,12 +10,10 @@ import {
   watch,
 } from 'vue';
 import DOMPurify from 'dompurify';
-import { useElementSize, useMediaQuery } from '@vueuse/core';
 import {
   ArrowLeft,
   ChevronDown,
   Clock,
-  Info,
   Mail,
   MailOpen,
   Moon,
@@ -52,6 +50,7 @@ import {
 import { adaptHtmlForDarkMode } from '../utils/dark-email';
 import { formatAddressList } from '../utils/address-parse';
 import { closeContainingDropdown } from '../utils/dropdown';
+import { fmtDate as readerDate } from '../utils/message-row-presentation';
 import { resolveShortcut, titleWithShortcut, type ShortcutAction } from '../constants/shortcuts';
 import { gmailLabelTags, imapTagPatch } from '../utils/imap-message-tags';
 import { isComposingKeyEvent, isEditableTarget } from '../utils/keyboard';
@@ -59,6 +58,7 @@ import { plaintextToHtml } from '../utils/plaintext-html';
 import { printMessage } from '../utils/message-print';
 import { shortFrom } from '../utils/sender-avatar';
 import { isScheduledMessage } from '../utils/scheduled-message';
+import { baseThreadSubject } from '../utils/mail-threads';
 import archiveIcon from '../assets/icons/tb-folder-archive.svg?raw';
 import junkIcon from '../assets/icons/tb-folder-spam.svg?raw';
 import forwardIcon from '../assets/icons/tb-forward.svg?raw';
@@ -70,6 +70,7 @@ import AttentionActionMenu from './AttentionActionMenu.vue';
 import MaximizeButton from './MaximizeButton.vue';
 import MessageAttachmentBar from './MessageAttachmentBar.vue';
 import MessageAttachmentPreviews from './MessageAttachmentPreviews.vue';
+import MessageReaderAvatar from './MessageReaderAvatar.vue';
 import MessageTagChip from './MessageTagChip.vue';
 import MessageTagStack from './MessageTagStack.vue';
 import TagPickerPopover, { type PopoverAnchor } from './TagPickerPopover.vue';
@@ -87,7 +88,7 @@ const props = withDefaults(defineProps<{
   showBack?: boolean;
   backLabel?: string;
   inConversation?: boolean;
-  conversationActionsTarget?: HTMLElement;
+  conversationSubject?: string;
   jmap?: { row: MessageRow; folderId: number; body: MessageBody | null; addresses: MessageAddress[]; error?: string };
   imap?: {
     id: string;
@@ -121,13 +122,6 @@ const emit = defineEmits<{
   imapCompose: [kind: 'reply' | 'reply-all' | 'forward', inlineTarget?: HTMLElement];
 }>();
 const messageViewEl = ref<HTMLElement | null>(null);
-const { height: messageViewHeight } = useElementSize(messageViewEl, undefined, { box: 'border-box' });
-const toolbarEl = ref<HTMLElement | null>(null);
-const scheduledBannerEl = ref<HTMLElement | null>(null);
-const attachmentBarEl = ref<HTMLElement | null>(null);
-const { height: toolbarHeight } = useElementSize(toolbarEl, undefined, { box: 'border-box' });
-const { height: scheduledBannerHeight } = useElementSize(scheduledBannerEl, undefined, { box: 'border-box' });
-const { height: attachmentBarHeight } = useElementSize(attachmentBarEl, undefined, { box: 'border-box' });
 const bodyScrollEl = ref<HTMLElement | null>(null);
 watch(() => props.maximized, async (maximized) => {
   if (!maximized || props.inConversation) return;
@@ -165,8 +159,7 @@ async function toggleMaximized() {
   fitIframe?.();
   await nextTick();
   if (restoringConversation && change === sizeChange && !props.maximized
-    && !messageViewEl.value?.contains(document.activeElement)
-    && !conversationControls.value?.contains(document.activeElement)) {
+    && !messageViewEl.value?.contains(document.activeElement)) {
     (tagMenuTrigger.value ?? messageViewEl.value)?.focus({ preventScroll: true });
   }
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
@@ -273,30 +266,17 @@ const message = computed(() => props.imap ? null : props.jmap?.row ?? mailStore.
 const viewMessage = computed(() => props.imap ?? message.value);
 const selectedMessageId = computed(() => props.imap ? null : props.jmap?.row.id ?? mailStore.selectedMessageId);
 const viewMessageId = computed(() => props.imap?.id ?? selectedMessageId.value);
-const compactHeader = useMediaQuery('(max-width: 639px)');
 const headerExpanded = ref(false);
-const metadataExpanded = computed(() => !compactHeader.value || headerExpanded.value);
 const metadataId = useId();
-const metadataEl = ref<HTMLDListElement | null>(null);
-watch(compactHeader, (compact) => {
-  if (compact || props.inConversation) return;
-  const active = document.activeElement;
-  if (active === metadataEl.value || active === messageViewEl.value?.querySelector('.message-view__details-toggle')) {
-    bodyScrollEl.value?.focus({ preventScroll: true });
-  }
-});
-const senderText = computed(() => metadataExpanded.value
-  ? viewMessage.value?.from_text || '(no sender)'
-  : shortFrom(viewMessage.value?.from_text));
-const headerDetailsLabel = computed(() => headerExpanded.value ? 'Hide message details' : 'Show message details');
+const senderText = computed(() => shortFrom(viewMessage.value?.from_text) || '(no sender)');
+const recipientText = computed(() => viewMessage.value?.to_text ? `To ${viewMessage.value.to_text}` : 'Message details');
+const detailsLabel = computed(() => `${headerExpanded.value ? 'Hide' : 'Show'} message details${viewMessage.value?.to_text ? `: ${recipientText.value}` : ''}`);
+const displayedDate = computed(() => hasScheduledBanner.value
+  ? message.value?.sent_at ?? viewMessage.value?.received_at : viewMessage.value?.received_at);
 watch(viewMessageId, () => {
   headerExpanded.value = false;
-  if (metadataEl.value) metadataEl.value.scrollTop = 0;
+  if (bodyScrollEl.value) bodyScrollEl.value.scrollTop = 0;
 });
-function toggleHeaderDetails() {
-  headerExpanded.value = !headerExpanded.value;
-  if (metadataEl.value) metadataEl.value.scrollTop = 0;
-}
 /** Folder the open message was opened from; folder-specific actions act on it. */
 const messageSource = computed(() => ({ sourceFolderId: props.jmap?.folderId ?? mailStore.openMessageFolderId }));
 const messageFolder = computed(() => props.jmap ? mailStore.folderById(props.jmap.folderId) : mailStore.openMessageFolder);
@@ -331,20 +311,22 @@ const canDelete = computed(() => props.imap?.canTrash !== false);
 // The toolbar's tag stack opens the menu as a popover: the header sits in
 // an overflow-hidden article, which would clip an inline dropdown.
 const tagMenuButton = ref<InstanceType<typeof AppIconButton> | null>(null);
-const conversationControls = ref<HTMLElement | null>(null);
-const conversationMenu = ref<InstanceType<typeof AttentionActionMenu> | null>(null);
-const tagMenuTrigger = computed<HTMLElement | null>(() => props.inConversation
-  ? conversationMenu.value?.$el.querySelector('summary') ?? null
-  : tagMenuButton.value?.$el ?? null);
+const overflowMenu = ref<InstanceType<typeof AttentionActionMenu> | null>(null);
+const tagMenuTrigger = ref<HTMLElement | null>(null);
+function overflowTrigger() {
+  return overflowMenu.value?.$el.querySelector('summary') as HTMLElement | null;
+}
 const tagMenuAnchor = ref<PopoverAnchor | null>(null);
 const tagStackLabel = computed(() => (
   messageTags.value.length === 0 ? 'Tag' : `Tags: ${messageTags.value.map((tag) => tag.name).join(', ')}`
 ));
-function toggleTagMenu() {
+function toggleTagMenu(origin?: HTMLElement | null) {
   if (tagMenuAnchor.value) {
     tagMenuAnchor.value = null;
     return;
   }
+  const primary = tagMenuButton.value?.$el as HTMLElement | undefined;
+  tagMenuTrigger.value = origin ?? (primary && getComputedStyle(primary).display !== 'none' ? primary : overflowTrigger());
   const rect = tagMenuTrigger.value?.getBoundingClientRect();
   if (!rect) return;
   tagMenuAnchor.value = {
@@ -401,9 +383,6 @@ const {
   resolvedCidPartIds,
   cidResolutionSettled,
 });
-watch([attachmentRows, messageViewEl], () => {
-  attachmentBarEl.value = messageViewEl.value?.querySelector<HTMLElement>('.message-attachment-bar') ?? null;
-}, { flush: 'post' });
 
 /**
  * The message's Cc and Bcc recipients, so the audience is visible before
@@ -1010,28 +989,22 @@ function readerShortcut(action: ShortcutAction | undefined) {
   }
 }
 
-const conversationActions = computed(() => {
-  const messageActions = [
-    { label: tagStackLabel.value, run: toggleTagMenu, hidden: !canTagMessage.value, disabled: actionsDisabled.value },
-    { label: starLabel.value, run: toggleStar, disabled: actionsDisabled.value },
-    { label: seenLabel.value, run: toggleSeen, disabled: actionsDisabled.value },
-    { label: 'Archive', run: archive, hidden: !canArchive.value, disabled: actionsDisabled.value },
-    { label: 'Mark as junk', run: junk, hidden: !canJunk.value, disabled: actionsDisabled.value },
-    { label: 'Not Junk — whitelist sender and move to Inbox', run: whitelistSender, hidden: !canWhitelistInJunk.value, disabled: whitelisting.value },
-    { label: 'Delete', run: destroy, hidden: !canDelete.value, disabled: actionsDisabled.value },
-    { label: 'Reply', run: reply, disabled: !canRespond.value },
-    { label: 'Reply all', run: replyAll, disabled: !canRespond.value },
-    { label: 'Forward', run: forward, disabled: !canRespond.value },
-  ];
-  return [
-    ...(isPendingScheduled.value ? [] : messageActions),
-    { label: 'Print email', run: printOpenMessage, disabled: !canPrint.value },
-    { label: `View this message in ${forceLightBody.value ? 'dark' : 'light'} mode`, run: toggleBodyLightMode, hidden: !canForceLightBody.value },
-    { label: `${props.maximized ? 'Restore' : 'Maximize'} message view`, run: toggleMaximized },
-  ].filter((action) => !action.hidden);
-});
+const overflowActions = computed(() => [
+  ...(!isPendingScheduled.value ? [
+    { label: tagStackLabel.value, run: () => toggleTagMenu(overflowTrigger()), size: 'compact', hidden: !canTagMessage.value, disabled: actionsDisabled.value },
+    { label: seenLabel.value, run: toggleSeen, size: 'compact', disabled: actionsDisabled.value },
+    { label: 'Archive', run: archive, size: 'narrow', hidden: !canArchive.value, disabled: actionsDisabled.value },
+    { label: 'Mark as junk', run: junk, size: 'secondary', hidden: !canJunk.value, disabled: actionsDisabled.value },
+    { label: 'Not Junk — whitelist sender and move to Inbox', run: whitelistSender, size: 'secondary', hidden: !canWhitelistInJunk.value, disabled: whitelisting.value },
+    { label: 'Reply all', run: replyAll, size: 'secondary', disabled: !canRespond.value },
+    { label: 'Forward', run: forward, size: 'secondary', disabled: !canRespond.value },
+  ] : []),
+  { label: 'Print email', run: printOpenMessage, size: 'secondary', disabled: !canPrint.value },
+  { label: `View this message in ${forceLightBody.value ? 'dark' : 'light'} mode`, run: toggleBodyLightMode, size: 'secondary', hidden: !canForceLightBody.value },
+  { label: `${props.maximized ? 'Restore' : 'Maximize'} message view`, run: toggleMaximized, size: 'secondary' },
+].filter(({ hidden }) => !hidden));
 
-function runConversationAction(event: MouseEvent, run: () => unknown) {
+function runOverflowAction(event: MouseEvent, run: () => unknown) {
   closeContainingDropdown(event, true);
   void run();
 }
@@ -1053,12 +1026,6 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
     ref="messageViewEl"
     class="message-view"
     :class="{ 'message-view--conversation': inConversation }"
-    :style="{
-      '--message-view-height': messageViewHeight > 0 ? `${messageViewHeight}px` : undefined,
-      '--message-toolbar-height': `${toolbarHeight}px`,
-      '--message-banner-height': `${scheduledBannerHeight}px`,
-      '--message-attachment-bar-height': `${attachmentBarHeight}px`,
-    }"
     aria-label="Message detail"
     tabindex="-1"
     @keydown="onReadingKeyDown"
@@ -1067,19 +1034,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
       <p>Select a message to read it.</p>
     </div>
     <article v-else class="message-view__article">
-      <Teleport v-if="inConversation" :to="conversationActionsTarget" :disabled="!conversationActionsTarget">
-        <div ref="conversationControls" class="message-view__conversation-actions" @keydown="onReadingKeyDown">
-          <AppIconButton :aria-expanded="headerExpanded" :aria-controls="metadataId"
-            :aria-label="headerDetailsLabel" :title="headerDetailsLabel" @click="toggleHeaderDetails">
-            <Info :size="17" aria-hidden="true" />
-          </AppIconButton>
-          <AttentionActionMenu ref="conversationMenu" label="Message actions">
-            <button v-for="action in conversationActions" :key="action.label" class="app-dropdown__item message-view__menu-item"
-              type="button" role="menuitem" tabindex="-1" :disabled="action.disabled" @click="runConversationAction($event, action.run)">{{ action.label }}</button>
-          </AttentionActionMenu>
-        </div>
-      </Teleport>
-      <header v-else ref="toolbarEl" class="message-view__header">
+      <header class="message-view__header" aria-label="Message toolbar">
         <AppIconButton
           v-if="showBack"
           class="message-view__action message-view__action--back"
@@ -1094,7 +1049,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
              not one of the always-present icon buttons. -->
         <button
           v-if="!imap && canWhitelistInJunk"
-          class="message-view__action message-view__action--whitelist"
+          class="message-view__action message-view__action--whitelist" data-toolbar-size="secondary"
           type="button"
           :disabled="whitelisting"
           @click="whitelistSender"
@@ -1111,14 +1066,14 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           <AppIconButton
             v-if="canTagMessage"
             ref="tagMenuButton"
-            class="message-view__action message-view__action--tags"
+            class="message-view__action message-view__action--tags" data-toolbar-size="compact"
             :title="actionTitle(tagStackLabel, 'openTagMenu')"
             :aria-label="tagStackLabel"
             aria-haspopup="dialog"
             :aria-expanded="tagMenuAnchor !== null"
             :disabled="actionsDisabled && tagMenuAnchor === null"
             data-tag-picker-trigger
-            @click="toggleTagMenu"
+            @click="toggleTagMenu()"
           >
             <MessageTagStack :tags="messageTags" />
           </AppIconButton>
@@ -1134,6 +1089,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           </AppIconButton>
           <AppIconButton
             class="message-view__action"
+            data-toolbar-size="compact"
             :aria-label="seenLabel"
             :title="actionTitle(seenLabel, 'toggleRead')"
             :disabled="actionsDisabled"
@@ -1141,10 +1097,10 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           >
             <component :is="seen ? Mail : MailOpen" :size="17" :stroke-width="1.75" />
           </AppIconButton>
-          <AppIconButton v-if="canArchive" class="message-view__action" :disabled="actionsDisabled" @click="archive" :title="actionTitle('Archive', 'archive')" aria-label="Archive">
+          <AppIconButton v-if="canArchive" class="message-view__action" data-toolbar-size="narrow" :disabled="actionsDisabled" @click="archive" :title="actionTitle('Archive', 'archive')" aria-label="Archive">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--folder" aria-hidden="true" v-html="archiveIcon" />
           </AppIconButton>
-          <AppIconButton v-if="canJunk" class="message-view__action" :disabled="actionsDisabled" @click="junk" title="Junk" aria-label="Mark as junk">
+          <AppIconButton v-if="canJunk" class="message-view__action" data-toolbar-size="secondary" :disabled="actionsDisabled" @click="junk" title="Junk" aria-label="Mark as junk">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--folder" aria-hidden="true" v-html="junkIcon" />
           </AppIconButton>
           <AppIconButton v-if="canDelete" class="message-view__action" danger :disabled="actionsDisabled" @click="destroy" :title="actionTitle('Delete', 'delete')" aria-label="Delete">
@@ -1153,14 +1109,14 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           <AppIconButton class="message-view__action" :disabled="!canRespond" @click="reply" :title="actionTitle('Reply', 'reply')" aria-label="Reply">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="replyIcon" />
           </AppIconButton>
-          <AppIconButton class="message-view__action" :disabled="!canRespond" @click="replyAll" :title="actionTitle('Reply All', 'replyAll')" aria-label="Reply All">
+          <AppIconButton class="message-view__action" data-toolbar-size="secondary" :disabled="!canRespond" @click="replyAll" :title="actionTitle('Reply All', 'replyAll')" aria-label="Reply All">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="replyAllIcon" />
           </AppIconButton>
-          <AppIconButton class="message-view__action" :disabled="!canRespond" @click="forward" :title="actionTitle('Forward', 'forward')" aria-label="Forward">
+          <AppIconButton class="message-view__action" data-toolbar-size="secondary" :disabled="!canRespond" @click="forward" :title="actionTitle('Forward', 'forward')" aria-label="Forward">
             <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="forwardIcon" />
           </AppIconButton>
         </template>
-        <div class="message-view__view-actions">
+        <div class="message-view__view-actions" data-toolbar-size="secondary">
         <AppIconButton
           class="message-view__action"
           aria-label="Print email"
@@ -1188,6 +1144,11 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           @toggle="toggleMaximized"
         />
         </div>
+        <AttentionActionMenu ref="overflowMenu" class="message-view__overflow" label="Message actions">
+          <button v-for="action in overflowActions" :key="action.label" class="app-dropdown__item message-view__menu-item"
+            :data-overflow-size="action.size" type="button" role="menuitem" tabindex="-1" :disabled="action.disabled"
+            @click="runOverflowAction($event, action.run)">{{ action.label }}</button>
+        </AttentionActionMenu>
       </header>
       <TagPickerPopover
         :anchor="tagMenuAnchor"
@@ -1196,14 +1157,14 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
         :additional-tags="gmailTags"
         :busy="actionsDisabled"
         :trigger="tagMenuTrigger"
-        :align="inConversation ? 'end' : 'start'"
+        :align="tagMenuTrigger === overflowTrigger() ? 'end' : 'start'"
         label="Tags"
         @close="closeTagMenu"
         @toggle="setMessageTag"
         @clear="clearMessageTags"
         @manage="manageTags"
       />
-      <div v-if="hasScheduledBanner" ref="scheduledBannerEl" class="message-view__scheduled" role="status">
+      <div v-if="hasScheduledBanner" class="message-view__scheduled" role="status">
         <Clock :size="16" :stroke-width="1.75" aria-hidden="true" />
         <span class="message-view__scheduled-text">{{ scheduledBannerText }}</span>
         <button
@@ -1216,71 +1177,43 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           {{ cancelingScheduled ? 'Canceling…' : 'Cancel send' }}
         </button>
       </div>
-      <section v-show="!inConversation || headerExpanded" class="message-view__details"
-        :class="{ 'message-view__details--expanded': headerExpanded }" aria-label="Message header">
-        <AppIconButton
-          v-show="compactHeader && !inConversation"
-          class="message-view__details-toggle"
-          :aria-expanded="headerExpanded"
-          :aria-controls="metadataId"
-          :aria-label="headerDetailsLabel"
-          :title="headerDetailsLabel"
-          @click="toggleHeaderDetails"
-        >
-          <ChevronDown :size="18" :stroke-width="1.75" aria-hidden="true" />
-        </AppIconButton>
-        <dl
-          :id="metadataId"
-          ref="metadataEl"
-          class="message-view__metadata"
-          :tabindex="compactHeader ? 0 : undefined"
-          :aria-label="compactHeader ? 'Message details' : undefined"
-        >
-          <div class="message-view__metadata-row">
-            <dt>From</dt>
-            <dd>{{ senderText }}</dd>
-          </div>
-          <div v-if="viewMessage.to_text" v-show="metadataExpanded" class="message-view__metadata-row">
-            <dt>To</dt>
-            <dd>{{ viewMessage.to_text }}</dd>
-          </div>
-          <div v-if="ccText" v-show="metadataExpanded" class="message-view__metadata-row">
-            <dt>Cc</dt>
-            <dd>{{ ccText }}</dd>
-          </div>
-          <div v-if="bccText" v-show="metadataExpanded" class="message-view__metadata-row">
-            <dt>Bcc</dt>
-            <dd>{{ bccText }}</dd>
-          </div>
-          <div class="message-view__metadata-row message-view__title">
-            <dt>Subject</dt>
-            <dd><h2>{{ viewMessage.subject || '(no subject)' }}</h2></dd>
-          </div>
-          <div v-show="metadataExpanded" class="message-view__metadata-row">
-            <dt>{{ hasScheduledBanner ? 'Send at' : 'Date' }}</dt>
-            <dd class="message-view__date">
-              {{ fmtDate(hasScheduledBanner ? (message?.sent_at ?? viewMessage.received_at) : viewMessage.received_at) }}
-            </dd>
-          </div>
-          <div
-            v-if="messageTags.length > 0"
-            v-show="metadataExpanded"
-            class="message-view__metadata-row message-view__tags-row"
-          >
-            <dt>Tags</dt>
-            <dd class="message-view__tags" data-message-tags>
-              <MessageTagChip
-                v-for="tag in messageTags"
-                :key="tag.keyword"
-                :tag="tag"
-                :removable="canTagMessage"
-                @remove="setMessageTag(tag.keyword, false)"
-              />
-            </dd>
-          </div>
-        </dl>
-      </section>
       <div ref="bodyScrollEl" class="message-view__body" tabindex="0" aria-label="Message body">
+        <section class="message-view__details" aria-label="Message header">
+          <div v-if="!inConversation || (conversationSubject != null && baseThreadSubject(viewMessage.subject) !== baseThreadSubject(conversationSubject))"
+            class="message-view__title">
+            <h2>{{ viewMessage.subject || '(no subject)' }}</h2>
+          </div>
+          <div class="message-view__identity">
+            <MessageReaderAvatar :sender="viewMessage.from_text" />
+            <div class="message-view__participants">
+              <div class="message-view__sender" :title="viewMessage.from_text || undefined">{{ senderText }}</div>
+              <button type="button" class="message-view__details-toggle" :aria-expanded="headerExpanded"
+                :aria-controls="metadataId" :aria-label="detailsLabel"
+                @click="headerExpanded = !headerExpanded">
+                <span :title="viewMessage.to_text || undefined">{{ recipientText }}</span>
+                <ChevronDown :size="14" aria-hidden="true" />
+              </button>
+            </div>
+            <span v-if="displayedDate" class="message-view__date" :title="fmtDate(displayedDate)">{{ readerDate(displayedDate) }}</span>
+          </div>
+          <dl v-show="headerExpanded" :id="metadataId" class="message-view__metadata" aria-label="Message details">
+            <div class="message-view__metadata-row">
+              <dt>From</dt>
+              <dd>{{ viewMessage.from_text || '(no sender)' }}</dd>
+            </div>
+            <div v-if="viewMessage.to_text" class="message-view__metadata-row"><dt>To</dt><dd>{{ viewMessage.to_text }}</dd></div>
+            <div v-if="ccText" class="message-view__metadata-row"><dt>Cc</dt><dd>{{ ccText }}</dd></div>
+            <div v-if="bccText" class="message-view__metadata-row"><dt>Bcc</dt><dd>{{ bccText }}</dd></div>
+            <div class="message-view__metadata-row">
+              <dt>{{ hasScheduledBanner ? 'Send at' : 'Date' }}</dt>
+              <dd>{{ fmtDate(displayedDate) }}</dd>
+            </div>
+          </dl>
+          <div v-if="messageTags.length > 0" class="message-view__tags" aria-label="Tags" data-message-tags>
+            <MessageTagChip v-for="tag in messageTags" :key="tag.keyword" :tag="tag" :removable="canTagMessage"
+              @remove="setMessageTag(tag.keyword, false)" />
+          </div>
+        </section>
         <p v-if="imap?.actionError" class="message-view__placeholder" role="alert">{{ imap.actionError }}</p>
         <p v-if="!bodyLoaded && imap?.preview" class="message-view__placeholder message-view__loading-preview">
           {{ imap.preview }}
@@ -1311,7 +1244,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
             ? 'Reconnect to download this message.'
             : 'Loading message…' }}
         </p>
-        <p v-else-if="imap" class="message-view__placeholder">This message has no body.</p>
+        <p v-else class="message-view__placeholder">This message has no body.</p>
         <MessageAttachmentPreviews
           :rows="attachmentRows"
           @preview="previewAttachment"
@@ -1365,18 +1298,26 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   min-height: 0;
   width: 100%;
   overflow: hidden;
+  container: message-reader / inline-size;
   --message-content-inset: 20px;
   --message-content-trailing-inset: 16px;
   --message-html-edge-inset: 8px;
   --message-toolbar-edge-inset: 12px;
-  --message-header-label-width: 56px;
 }
 .message-view--conversation { height: auto; }
 .message-view--conversation .message-view__body { overflow: clip; }
-.message-view__conversation-actions { display: flex; align-items: center; }
 .message-view__menu-item { grid-template-columns: minmax(0, 1fr); }
 .message-view__quick-reply { margin: 12px var(--message-content-trailing-inset) 14px var(--message-content-inset); }
-.message-view__quick-reply-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.message-view__quick-reply-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.message-view__quick-reply-actions :deep(.app-button.outline) {
+  border-color: var(--control-border);
+  border-radius: 8px;
+  color: var(--text);
+}
+.message-view__quick-reply-actions :deep(.app-button.outline:hover:not(:disabled)) {
+  border-color: var(--control-border);
+  background: var(--control-hover-bg);
+}
 .message-view__empty {
   display: grid;
   flex: 1 1 auto;
@@ -1387,45 +1328,63 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 }
 .message-view__header {
   display: flex;
-  flex-wrap: wrap;
   flex: 0 0 auto;
-  gap: 6px;
+  gap: 3px;
   align-items: center;
-  justify-content: flex-start;
   min-width: 0;
-  min-height: 57px;
-  padding: 11px var(--message-toolbar-edge-inset);
-  overflow: hidden;
-  border-bottom: 1px solid var(--border);
-  container-type: inline-size;
+  min-height: 49px;
+  padding: 6px var(--message-toolbar-edge-inset);
+  border-bottom: 1px solid var(--border-soft);
 }
-/* At the pane's minimum width (240px) up to eight toolbar buttons must
-   fit: they narrow and their negative margins take back the flex gap.
-   (A container can only be queried from its descendants, hence the
-   rule targets the buttons, not the header.) */
-@container (max-width: 279px) {
-  .message-view__header .message-view__action:where(:not(.message-view__action--whitelist)) {
-    width: 28px;
-    flex-basis: 28px;
-    margin-left: -4px;
-    margin-right: -4px;
-  }
+.message-view--conversation .message-view__header { padding-inline-end: 46px; }
+.message-view__overflow,
+.message-view__menu-item[data-overflow-size] { display: none; }
+@container message-reader (max-width: 625px) {
+  .message-view__header [data-toolbar-size="secondary"] { display: none; }
+  .message-view__overflow { display: block; margin-inline-start: auto; }
+  .message-view__menu-item[data-overflow-size="secondary"] { display: grid; }
+}
+@container message-reader (max-width: 420px) {
+  .message-view__header [data-toolbar-size="compact"] { display: none; }
+  .message-view__menu-item[data-overflow-size="compact"] { display: grid; }
+}
+@container message-reader (max-width: 250px) {
+  .message-view__header [data-toolbar-size="narrow"] { display: none; }
+  .message-view__menu-item[data-overflow-size="narrow"] { display: grid; }
 }
 .message-view__details {
-  flex: 0 0 auto;
   min-width: 0;
-  padding: 12px var(--message-content-trailing-inset) 12px var(--message-content-inset);
+  padding: 14px var(--message-content-trailing-inset) 14px var(--message-content-inset);
   border-bottom: 1px solid var(--border-soft);
-  background: color-mix(in srgb, var(--panel) 92%, var(--panel2));
 }
+.message-view__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.message-view__participants { flex: 1; min-width: 0; }
+.message-view__sender,
+.message-view__details-toggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message-view__sender { font-size: 14px; font-weight: 650; }
 .message-view__details-toggle {
-  position: absolute;
-  top: 4px;
-  right: var(--message-content-trailing-inset);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-inline-start: -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
-.message-view__details-toggle[aria-expanded="true"] :deep(svg) {
-  transform: rotate(180deg);
-}
+.message-view__details-toggle:hover { background: var(--control-hover-bg); color: var(--text); }
+.message-view__details-toggle:focus-visible { outline: 2px solid var(--accent); }
+.message-view__details-toggle :deep(svg) { flex: none; }
+.message-view__details-toggle[aria-expanded="true"] :deep(svg) { rotate: 180deg; }
 /* Send Later status strip, rendered above the normal metadata header. */
 .message-view__scheduled {
   flex: 0 0 auto;
@@ -1465,12 +1424,16 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 }
 .message-view__metadata {
   display: grid;
-  grid-template-columns: var(--message-header-label-width) minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   min-width: 0;
   column-gap: 12px;
-  row-gap: 7px;
-  margin: 0;
-  font-size: 13px;
+  row-gap: 6px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel2);
+  font-size: 12px;
 }
 .message-view__metadata-row {
   display: contents;
@@ -1488,18 +1451,20 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   white-space: normal;
 }
 .message-view__title h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.message-view__date { font-variant-numeric: tabular-nums; }
+.message-view__date { flex: none; color: var(--muted); font-size: 12px; }
 .message-view__tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
+  margin-block-start: 10px;
 }
 /* Sized to its stack (three icons and "+N" run past 34px). */
 .message-view__header .message-view__action--tags {
@@ -1547,7 +1512,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   background: var(--accent);
   color: #fff;
 }
-.message-view__action--back { margin-right: 12px; }
+.message-view__action--back { margin-inline-end: 4px; }
 /* View option, not a mail action — sits at the trailing edge. */
 .message-view__view-actions {
   display: flex;
@@ -1608,7 +1573,6 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
    * itself instead of rewriting the email's internal layout. The iframe
    * document owns the canvas color so simple HTML can follow the app
    * theme while styled emails keep their own design. */
-  padding: 18px 0 0;
   flex: 0 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1616,8 +1580,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   min-height: 0;
 }
 .message-view__html-shell {
-  margin-left: var(--message-html-edge-inset);
-  margin-right: var(--message-html-edge-inset);
+  margin: 16px var(--message-html-edge-inset) 0;
 }
 .message-view__html-frame {
   display: block;
@@ -1635,9 +1598,8 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 }
 .message-view__text {
   margin: 0;
-  padding: 0 22px 18px var(--message-content-inset);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  padding: 16px var(--message-content-trailing-inset) 10px var(--message-content-inset);
+  font-size: 14px;
   line-height: 1.55;
   /* Preserve the message's own line breaks and spacing (issue #25)
    * while still wrapping long lines and unbreakable tokens (URLs) so
@@ -1670,53 +1632,25 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 .message-view__text :deep(blockquote.pt-quote--l5) {
   border-inline-start-color: rgb(233, 185, 110); /* Chocolate 1 */
 }
-.message-view__placeholder { margin: 0; padding: 0 22px 18px; color: var(--muted); }
+.message-view__placeholder { margin: 0; padding: 14px var(--message-content-trailing-inset) 0 var(--message-content-inset); color: var(--muted); }
 .message-view__loading-preview { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 639px) {
   .message-view__article {
-    --message-content-inset: 5px;
-    --message-content-trailing-inset: 5px;
-    --message-html-edge-inset: 5px;
-    --message-toolbar-edge-inset: 5px;
-    --message-body-min-height: min(48px, calc(var(--message-view-height, var(--app-viewport-height, 100vh)) * 0.15));
+    --message-content-inset: 12px;
+    --message-content-trailing-inset: 12px;
+    --message-html-edge-inset: 6px;
+    --message-toolbar-edge-inset: 6px;
   }
-  .message-view__details {
-    --message-details-height: calc(
-      var(--message-view-height, var(--app-viewport-height, 100vh))
-      - var(--message-toolbar-height, 0px) - var(--message-banner-height, 0px)
-      - var(--message-attachment-bar-height, 0px) - var(--message-body-min-height)
-    );
-    position: relative;
-    display: flex;
-    flex: 0 0 auto;
-    min-height: 42px;
-    max-height: max(42px, var(--message-details-height));
-    padding-block: 6px;
-    padding-right: calc(var(--message-content-trailing-inset) + 38px);
-  }
-  .message-view__details--expanded {
-    max-height: max(42px, min(
-      calc(var(--message-view-height, var(--app-viewport-height, 100vh)) * 0.25),
-      var(--message-details-height)
-    ));
-  }
-  .message-view__metadata {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .message-view__metadata:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-  .message-view--conversation .message-view__details {
-    display: block;
-    max-height: none;
-    padding-inline-end: var(--message-content-trailing-inset);
-  }
-  .message-view__body {
-    min-height: var(--message-body-min-height);
-  }
+  .message-view__header { min-height: 46px; padding-block: 3px; }
+  .message-view__title h2 { font-size: 16px; }
+  .message-view__details { padding-block: 10px; }
+  .message-view__quick-reply-actions { gap: 4px; }
+  .message-view__quick-reply-actions :deep(.app-button) { padding-inline: 7px; }
+}
+@media (pointer: coarse) {
+  .message-view__header :deep(.app-icon-button),
+  .message-view__overflow :deep(.app-dropdown__summary) { width: 40px; height: 40px; flex-basis: 40px; }
+  .message-view__details-toggle { min-height: 24px; }
 }
 </style>

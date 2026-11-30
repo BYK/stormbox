@@ -237,7 +237,7 @@ function actionDisabled(message: TriageMessage): boolean {
 
 function canSwipe(bundle: TriageBundle): boolean {
   return bundle.status !== 'done' && bundle.status !== 'snoozed'
-    && !hasSelection.value && !bundle.messages.some(({ message }) => actionDisabled(message));
+    && !(inlineKey.value === bundleKey(bundle) && bundle.messages.length > 1) && !hasSelection.value && !bundle.messages.some(({ message }) => actionDisabled(message));
 }
 
 function setSwipeMenu(key: string, menu: unknown) {
@@ -433,7 +433,7 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
           @toggle-stack="toggleBundle(bundle)"
           @swipe-action="(action, trigger) => swipeBundle(bundle, action, trigger)"
         >
-          <template #controls>
+          <template v-if="inlineKey !== bundleKey(bundle) || bundle.messages.length <= 1" #controls>
             <AttentionRowMenu
               :ref="(menu) => setSwipeMenu(bundle.id, menu)"
               :row="bundleRow(bundle)"

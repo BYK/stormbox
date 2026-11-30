@@ -9,7 +9,7 @@ function readSource(relativePath: string) {
 }
 
 describe('single-column responsive CSS contracts', () => {
-  it('keeps MessageView desktop gutters while narrowing all message insets to 5px below 640px', () => {
+  it('keeps readable MessageView gutters and narrower toolbar and HTML insets on mobile', () => {
     const source = readSource('../../../src/components/MessageView.vue');
 
     expect(source).toMatch(/--message-content-inset:\s*20px;/);
@@ -18,7 +18,7 @@ describe('single-column responsive CSS contracts', () => {
     expect(source).toMatch(/--message-toolbar-edge-inset:\s*12px;/);
 
     expect(source).toMatch(
-      /@media\s*\(max-width:\s*639px\)\s*\{[\s\S]*?\.message-view__article\s*\{[\s\S]*?--message-content-inset:\s*5px;[\s\S]*?--message-content-trailing-inset:\s*5px;[\s\S]*?--message-html-edge-inset:\s*5px;[\s\S]*?--message-toolbar-edge-inset:\s*5px;/,
+      /@media\s*\(max-width:\s*639px\)\s*\{[\s\S]*?\.message-view__article\s*\{[\s\S]*?--message-content-inset:\s*12px;[\s\S]*?--message-content-trailing-inset:\s*12px;[\s\S]*?--message-html-edge-inset:\s*6px;[\s\S]*?--message-toolbar-edge-inset:\s*6px;/,
     );
   });
 

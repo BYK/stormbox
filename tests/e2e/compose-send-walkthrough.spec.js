@@ -563,6 +563,7 @@ test.describe('Compose, send and autocomplete walkthrough', () => {
       await test.step('Reply prefills the sender, subject and quoted body', async () => {
         await clickFolder(page, 'Inbox');
         await openMessageBySubject(page, subjects.received);
+        await page.getByRole('button', { name: /^Show message details/ }).click();
         const ccRow = page.locator('.message-view__metadata-row').filter({ hasText: /^Cc/ });
         await expect(ccRow, 'the detail view shows Cc (CS-2.7)').toHaveCount(1);
         await expect(ccRow).toContainText('cc-watcher@example.org');

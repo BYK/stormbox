@@ -31,7 +31,7 @@ describe('ConversationReader', () => {
       expect(first.text()).toContain('Ada');
       expect(first.text()).toContain('Earlier reply');
       expect(first.text()).toContain('unread');
-      expect(second.text()).toContain('Grace');
+      expect(second.attributes('aria-label')).toBe('Collapse message from Grace');
       expect(first.attributes('aria-expanded')).toBe('false');
       expect(second.attributes('aria-expanded')).toBe('true');
       expect(secondPanel?.contains(reader)).toBe(true);

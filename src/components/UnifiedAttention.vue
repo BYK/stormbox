@@ -212,6 +212,7 @@ const conversationMessages = computed(() => activeBundle.value?.messages.map(({ 
   return {
     key,
     sender: correspondentLabel(row ?? { from_text: message.sender }, false),
+    from: row?.from_text ?? message.sender,
     subject: message.subject,
     preview: message.preview,
     timestamp: message.receivedAt,
@@ -805,16 +806,17 @@ onBeforeUnmount(() => {
             :row="activeBundleRow"
             :bundle="activeBundle"
             label="Conversation actions"
+            quick conversation
             @action="(action) => activeBundle && runBundleAction(activeBundle, action)"
             @done="(bundle, event) => setBundleDisposition(bundle, 'done', event)"
             @snooze="(bundle, until) => setBundleDisposition(bundle, { snoozeUntil: until })"
             @restore="(bundle, event) => setBundleDisposition(bundle, 'restore', event)"
           />
         </template>
-        <template #default="{ messageKey, actionsTarget }">
+        <template #default="{ messageKey, subject }">
           <ConversationMessage v-if="conversationSources.has(messageKey)"
             :source="conversationSources.get(messageKey)!" :owner-id="ownerId"
-            :actions-target="actionsTarget"
+            :conversation-subject="subject"
             :repository="repo" :refresh-imap="loadCache" :maximized="maximized"
             @toggle-maximized="readerEvents.toggleMaximized" />
         </template>

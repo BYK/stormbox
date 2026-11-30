@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
-import { X } from '@lucide/vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { Bell, Check, CircleAlert, X } from '@lucide/vue';
 import { useEventListener } from '@vueuse/core';
 
 import { COMPOSE_STATE } from '../constants/states';
@@ -15,6 +15,7 @@ import {
   useComposeStore,
 } from '../stores/compose-store';
 import { useContactsStore } from '../stores/contacts-store';
+import AppDropdown from './AppDropdown.vue';
 
 interface ToastAction {
   label: string;
@@ -200,50 +201,59 @@ const entries = computed<ToastEntry[]>(() => {
   }
   return out;
 });
+const recent = computed(() => [...entries.value].reverse());
+const featured = computed(() => recent.value.find(({ action }) => action?.label === 'Undo')
+  ?? recent.value.find(({ kind }) => kind === 'error') ?? recent.value[0]);
+const older = computed(() => recent.value.filter((entry) => entry !== featured.value));
+const activity = ref<InstanceType<typeof AppDropdown> | null>(null);
+
+function useActivityControl(run: () => void) {
+  const details = activity.value?.$el as HTMLDetailsElement | undefined;
+  const focus = document.activeElement;
+  run();
+  void nextTick(() => {
+    if (focus?.isConnected || document.activeElement !== document.body) return;
+    const summary = details?.isConnected ? details.querySelector('summary') : null;
+    (summary ?? document.querySelector<HTMLElement>('.store-error-toast__action'))?.focus({ preventScroll: true });
+  });
+}
 </script>
 
 <template>
-  <div
-    v-if="entries.length > 0"
-    class="store-error-toast"
-    role="status"
-    aria-live="polite"
-    aria-atomic="true"
-  >
-    <div
-      v-for="entry in entries"
-      :key="entry.key"
-      class="store-error-toast__item"
-      :class="{
-        'store-error-toast__item--success': entry.kind === 'success',
-        'store-error-toast__item--progress': entry.kind === 'progress',
-      }"
-      :data-session-id="entry.sessionId"
-      :aria-busy="entry.kind === 'progress' ? 'true' : undefined"
-    >
-      <span class="store-error-toast__message">{{ entry.message }}</span>
-      <button
-        v-if="entry.action"
-        class="store-error-toast__action"
-        type="button"
-        :aria-label="entry.action.name"
-        @click="entry.action.run()"
-      >{{ entry.action.label }}</button>
-      <button
-        v-if="entry.dismiss"
-        class="store-error-toast__dismiss"
-        type="button"
-        :aria-label="entry.dismiss.name"
-        title="Dismiss"
-        @click="entry.dismiss.run()"
-      >
-        <X :size="14" :stroke-width="2" aria-hidden="true" />
+  <div v-if="featured" class="store-error-toast">
+    <div class="store-error-toast__item" :class="`store-error-toast__item--${featured.kind}`" :data-session-id="featured.sessionId"
+      :aria-busy="featured.kind === 'progress' ? 'true' : undefined">
+      <component v-if="featured.kind !== 'progress'" :is="featured.kind === 'error' ? CircleAlert : Check"
+        class="store-error-toast__icon" :class="{ 'store-error-toast__icon--error': featured.kind === 'error' }"
+        :size="17" aria-hidden="true" />
+      <span class="store-error-toast__message" role="status" :title="featured.message">{{ featured.message }}</span>
+      <button v-if="featured.action" class="store-error-toast__action" type="button"
+        :aria-label="featured.action.name" @click="featured.action.run()">{{ featured.action.label }}</button>
+      <AppDropdown v-if="older.length || featured.message.length > 100" ref="activity" class="store-error-toast__activity">
+        <summary class="store-error-toast__activity-trigger" aria-label="Recent activity" title="Recent activity">
+          <Bell :size="16" aria-hidden="true" />
+          <span v-if="older.length" aria-hidden="true">{{ older.length }}</span>
+        </summary>
+        <section class="app-dropdown__menu store-error-toast__history" aria-label="Recent activity">
+          <h2>Recent activity</h2>
+          <ul>
+            <li v-for="entry in [featured, ...older]" :key="entry.key" :data-session-id="entry !== featured ? entry.sessionId : undefined">
+              <span class="store-error-toast__history-message">{{ entry.message }}</span>
+              <button v-if="entry !== featured && entry.action" class="store-error-toast__action" type="button"
+                :aria-label="entry.action.name" @click="useActivityControl(entry.action.run)">{{ entry.action.label }}</button>
+              <button v-if="entry !== featured && entry.dismiss" class="store-error-toast__dismiss" type="button"
+                :aria-label="entry.dismiss.name" title="Dismiss" @click="useActivityControl(entry.dismiss.run)">
+                <X :size="16" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+        </section>
+      </AppDropdown>
+      <button v-if="featured.dismiss" class="store-error-toast__dismiss" type="button"
+        :aria-label="featured.dismiss.name" title="Dismiss" @click="featured.dismiss.run()">
+        <X :size="16" aria-hidden="true" />
       </button>
-      <span
-        v-if="entry.kind === 'progress'"
-        class="store-error-toast__progress"
-        aria-hidden="true"
-      />
+      <span v-if="featured.kind === 'progress'" class="store-error-toast__progress" aria-hidden="true" />
     </div>
   </div>
 </template>
@@ -252,97 +262,106 @@ const entries = computed<ToastEntry[]>(() => {
 .store-error-toast {
   position: fixed;
   z-index: 140;
-  inset-inline: 0;
+  inset-inline: 16px;
   bottom: 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  justify-items: center;
   pointer-events: none;
 }
 
 .store-error-toast__item {
   position: relative;
-  overflow: hidden;
   pointer-events: auto;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: min(560px, calc(100vw - 32px));
-  padding: 10px 12px 10px 14px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--toast-bg, #c93838);
-  color: #fff;
-  box-shadow: 0 12px 28px color-mix(in srgb, #000 35%, transparent);
+  gap: 8px;
+  width: min(410px, 100%);
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 10px 30px color-mix(in srgb, #000 24%, transparent);
   font-size: 13px;
   line-height: 1.4;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
-.store-error-toast__item--success {
-  background: var(--toast-success-bg, #2e9e63);
-}
-
-/* In flight: the app's own surface with the accent hairline sweeping along
-   the top, so the outcome colour (success or error) is the change the eye
-   catches when the send settles. */
-.store-error-toast__item--progress {
-  background: var(--panel, #fff);
-  color: var(--text, #111827);
-  border-color: var(--border, #d9d9de);
-}
-
-/* The message yields to the controls: an unbreakable subject wraps inside
-   the toast instead of pushing Open and Dismiss out of it. */
+.store-error-toast__icon { flex: none; color: var(--accent); }
+.store-error-toast__icon--error { color: var(--error-fg); }
 .store-error-toast__message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   flex: 1;
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.store-error-toast__action {
-  flex: 0 0 auto;
-  padding: 2px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.12);
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  line-height: 1.4;
-  cursor: pointer;
-}
-.store-error-toast__action:hover,
-.store-error-toast__action:focus-visible {
-  background: rgba(255, 255, 255, 0.24);
-  outline: none;
-}
-
-.store-error-toast__dismiss {
+.store-error-toast__action,
+.store-error-toast__dismiss,
+.store-error-toast__activity-trigger {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
+  min-height: 34px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
-  color: inherit;
+  color: var(--muted);
+  font: inherit;
   cursor: pointer;
 }
-.store-error-toast__dismiss:hover,
-.store-error-toast__dismiss:focus-visible {
-  background: rgba(255, 255, 255, 0.15);
-  outline: none;
+.store-error-toast__action { padding-inline: 8px; color: var(--accent); font-weight: 650; }
+.store-error-toast__dismiss { width: 34px; padding: 0; }
+.store-error-toast__activity-trigger { gap: 4px; padding-inline: 6px; list-style: none; }
+.store-error-toast__activity-trigger::-webkit-details-marker { display: none; }
+:is(.store-error-toast__action, .store-error-toast__dismiss, .store-error-toast__activity-trigger):hover {
+  background: var(--control-hover-bg);
 }
+:is(.store-error-toast__action, .store-error-toast__dismiss, .store-error-toast__activity-trigger):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.store-error-toast__history {
+  inset: auto 0 calc(100% + 8px) auto;
+  width: 100%;
+  max-height: min(42dvh, 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  white-space: normal;
+}
+.store-error-toast__activity { position: static; }
+.store-error-toast__history h2 {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 13px;
+}
+.store-error-toast__history ul { margin: 0; padding: 0; list-style: none; }
+.store-error-toast__history li { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 12px; }
+.store-error-toast__history li + li { border-top: 1px solid var(--border-soft); }
+.store-error-toast__history-message { flex: 1; overflow-wrap: anywhere; }
 
+@media (max-width: 639px) {
+  .store-error-toast { bottom: calc(66px + env(safe-area-inset-bottom)); }
+}
+@media (pointer: coarse) {
+  :is(.store-error-toast__action, .store-error-toast__dismiss, .store-error-toast__activity-trigger) { min-height: 44px; }
+  .store-error-toast__dismiss { width: 44px; }
+}
 .store-error-toast__progress {
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
+  overflow: hidden;
+  border-radius: inherit;
   background: color-mix(in srgb, var(--accent, #1373d9) 25%, transparent);
 }
 .store-error-toast__progress::after {
@@ -360,9 +379,6 @@ const entries = computed<ToastEntry[]>(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .store-error-toast__item {
-    transition: none;
-  }
   .store-error-toast__progress::after {
     width: 100%;
     animation: none;

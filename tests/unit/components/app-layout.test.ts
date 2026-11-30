@@ -1356,8 +1356,8 @@ describe('App mail layout', () => {
     await flushPromises();
     const input = wrapper.get('.quick-filter__input');
 
-    expect(input.attributes('placeholder')).toBe('Filter messages');
-    expect(input.attributes('aria-label')).toBe('Quick Filter messages by from, to, or subject');
+    expect(input.attributes('placeholder')).toBe('Filter local mail');
+    expect(input.attributes('aria-label')).toBe('Filter local mail by sender, recipient, or subject');
     // Web scheme by default: `/` is the badge, both keys are announced.
     expect(input.attributes('aria-keyshortcuts')).toBe('/ Control+K');
     expect(wrapper.get('.quick-filter__shortcut').text()).toBe('/');
@@ -1417,7 +1417,7 @@ describe('App mail layout', () => {
     expect(brand.get('.quick-filter__wordmark').text()).toBe('Mail');
     expect(brand.get('.quick-filter__glyph').attributes('aria-hidden')).toBe('true');
     expect(brand.find('.quick-filter__glyph svg').exists()).toBe(true);
-    expect(wrapper.get('.quick-filter__input').attributes('placeholder')).toBe('Filter messages');
+    expect(wrapper.get('.quick-filter__input').attributes('placeholder')).toBe('Filter local mail');
   });
 
   it('opens an app drawer from the app switcher with Mail current and the other apps linked', async () => {

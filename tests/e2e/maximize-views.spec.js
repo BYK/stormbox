@@ -172,28 +172,29 @@ for (const html of [false, true]) {
     }
     for (const viewport of [{ width: 800, height: 650 }, { width: 390, height: 700 }, { width: 320, height: 420 }]) {
       await page.setViewportSize(viewport);
-      const controls = view.locator('.message-view__header button');
-      for (const control of await controls.all()) {
-        await expect(control).toBeInViewport();
-      }
+      const controls = view.locator('.message-view__header button:visible, .message-view__header summary:visible');
+      for (const control of await controls.all()) await expect(control).toBeInViewport();
       if (viewport.width === 320) {
-        await expect(view.getByRole('button', { name: 'Show message details' })).toBeVisible();
-        if (!html) {
-          await expect.poll(() => view.evaluate((element) =>
-            element.querySelector('.message-view__details').getBoundingClientRect().height
-              - element.clientHeight * 0.25)).toBeGreaterThan(1);
-        }
-        await expect.poll(() => view.locator('.message-view__metadata').evaluate((element) =>
-          element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
-        await expect.poll(() => body.evaluate((element) =>
-          element.clientHeight - Number.parseFloat(getComputedStyle(element).paddingTop)))
-          .toBeGreaterThan(20);
+        const details = view.locator('.message-view__details-toggle');
+        await expect(details).toBeVisible();
+        await details.click();
+        await expect(view.locator('.message-view__metadata')).toBeVisible();
+        await expect.poll(() => body.evaluate((element) => element.scrollWidth - element.clientWidth))
+          .toBeLessThanOrEqual(1);
+        await expect.poll(() => body.evaluate((element) => element.clientHeight)).toBeGreaterThan(20);
+        await details.click();
       }
       if (html && viewport.width === 800) {
         await body.evaluate((element) => { element.scrollTop = element.scrollHeight * 0.5; });
         const narrowParagraph = await firstParagraph();
         for (const action of ['Maximize', 'Restore']) {
-          await view.getByRole('button', { name: `${action} message view` }).click();
+          const label = `${action} message view`;
+          const direct = view.getByRole('button', { name: label, exact: true });
+          if (await direct.isVisible()) await direct.click();
+          else {
+            await view.locator('summary[aria-label="Message actions"]').click();
+            await view.getByRole('menuitem', { name: label, exact: true }).click();
+          }
           await expect.poll(firstParagraph).toBeGreaterThanOrEqual(narrowParagraph - 1);
           await expect.poll(firstParagraph).toBeLessThanOrEqual(narrowParagraph + 1);
         }

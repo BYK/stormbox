@@ -97,9 +97,13 @@ test.describe('Mark as junk e2e', () => {
       await expectRowSoon(page, subject);
       await openMessageBySubject(page, subject);
 
-      const junkButton = page.locator('.message-view__header [title="Junk"]');
-      await expect(junkButton).toBeVisible({ timeout: 30_000 });
-      await junkButton.click();
+      const header = page.locator('.message-view__header');
+      const junkButton = header.getByRole('button', { name: 'Mark as junk', exact: true });
+      if (await junkButton.isVisible()) await junkButton.click();
+      else {
+        await header.locator('summary[aria-label="Message actions"]').click();
+        await header.getByRole('menuitem', { name: 'Mark as junk', exact: true }).click();
+      }
 
       // Success toast confirms the action. Filtered rather than matched
       // whole: an unrelated success notice can still be on screen, and

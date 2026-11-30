@@ -488,7 +488,7 @@ describe('MessageView with a sparse messages array', () => {
 
     const labels = wrapper.findAll('.message-view__metadata-row dt').map((dt: any) => dt.text());
     // An untagged message has no Tags row; the toolbar's tag stack adds one.
-    expect(labels).toEqual(['From', 'To', 'Subject', 'Date']);
+    expect(labels).toEqual(['From', 'To', 'Date']);
     const stack = wrapper.find('.message-view__header [data-tag-picker-trigger]');
     expect(stack.attributes('aria-label')).toBe('Tag');
     expect(stack.find('.tag-stack__icon--empty').exists()).toBe(true);
@@ -626,22 +626,6 @@ describe('MessageView with a sparse messages array', () => {
 });
 
 describe('MessageView HTML body rendering', () => {
-  function compactHeaderMedia(initial: boolean) {
-    const query = '(max-width: 639px)';
-    const matchMedia = window.matchMedia.bind(window);
-    const media = matchMedia(query);
-    let matches = initial;
-    Object.defineProperty(media, 'matches', { configurable: true, get: () => matches });
-    vi.spyOn(window, 'matchMedia').mockImplementation((value) => value === query ? media : matchMedia(value));
-    return async (next: boolean) => {
-      matches = next;
-      const event = new Event('change');
-      Object.defineProperty(event, 'matches', { value: next });
-      media.dispatchEvent(event);
-      await flushPromises();
-    };
-  }
-
   function visibleMetadata(wrapper: ReturnType<typeof mount>) {
     return wrapper.findAll('.message-view__metadata-row')
       .filter((row) => row.isVisible())
@@ -669,8 +653,7 @@ describe('MessageView HTML body rendering', () => {
     });
   }
 
-  it('starts the compact header with sender and subject and an associated disclosure', async () => {
-    compactHeaderMedia(true);
+  it('shows sender, recipient and subject with a details disclosure', async () => {
     const store = await makeSelectedMessage({ text: 'Body', html: '', attachments: [] });
     store.messages[0].from_text = 'Newsletter Person <newsletter@example.com>';
     store.messages[0].to_text = 'Reader <reader@example.com>';
@@ -681,14 +664,13 @@ describe('MessageView HTML body rendering', () => {
     const wrapper = mount(MessageView, { attachTo: document.body });
     await flushPromises();
 
-    expect(visibleMetadata(wrapper)).toEqual([
-      ['From', 'Newsletter Person'],
-      ['Subject', 'Wide marketing email'],
-    ]);
+    expect(visibleMetadata(wrapper)).toEqual([]);
+    expect(wrapper.get('.message-view__sender').text()).toBe('Newsletter Person');
+    expect(wrapper.get('.message-view__title h2').text()).toBe('Wide marketing email');
     const button = wrapper.find('.message-view__details-toggle');
     expect(button.isVisible()).toBe(true);
     expect(button.attributes('aria-expanded')).toBe('false');
-    expect(button.attributes('aria-label')).toBe('Show message details');
+    expect(button.attributes('aria-label')).toBe('Show message details: To Reader <reader@example.com>');
     expect(button.attributes('aria-controls')).toBe(wrapper.find('.message-view__metadata').attributes('id'));
     wrapper.unmount();
   });
@@ -697,17 +679,15 @@ describe('MessageView HTML body rendering', () => {
     ['sender@example.com', 'sender@example.com'],
     [null, '(no sender)'],
   ])('uses %s as the compact sender fallback', async (from, expected) => {
-    compactHeaderMedia(true);
     const store = await makeSelectedMessage({ text: 'Body', html: '', attachments: [] });
     store.messages[0].from_text = from;
     const wrapper = mount(MessageView, { attachTo: document.body });
     await flushPromises();
-    expect(visibleMetadata(wrapper)[0]).toEqual(['From', expected]);
+    expect(wrapper.get('.message-view__sender').text()).toBe(expected);
     wrapper.unmount();
   });
 
   it('expands full metadata and collapses it without replacing the reader or moving its body', async () => {
-    compactHeaderMedia(true);
     const store = await makeSelectedMessage({ text: '', html: '<p>Body</p>', attachments: [] });
     store.messages[0].from_text = 'Newsletter Person <newsletter@example.com>';
     store.messages[0].to_text = 'Reader <reader@example.com>';
@@ -720,18 +700,15 @@ describe('MessageView HTML body rendering', () => {
     const root = wrapper.element;
     const body = wrapper.find('.message-view__body').element;
     const frame = wrapper.find('iframe').element;
-    const metadata = wrapper.find('.message-view__metadata').element;
     body.scrollTop = 37;
 
     await wrapper.find('.message-view__details-toggle').trigger('click');
-    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'To', 'Cc', 'Bcc', 'Subject', 'Date']);
+    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'To', 'Cc', 'Bcc', 'Date']);
     expect(visibleMetadata(wrapper)[0]).toEqual(['From', 'Newsletter Person <newsletter@example.com>']);
     expect(wrapper.find('.message-view__details-toggle').attributes('aria-expanded')).toBe('true');
-    expect(wrapper.find('.message-view__details-toggle').attributes('aria-label')).toBe('Hide message details');
-    metadata.scrollTop = 80;
+    expect(wrapper.find('.message-view__details-toggle').attributes('aria-label')).toBe('Hide message details: To Reader <reader@example.com>');
     await wrapper.find('.message-view__details-toggle').trigger('click');
-    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'Subject']);
-    expect(metadata.scrollTop).toBe(0);
+    expect(visibleMetadata(wrapper)).toEqual([]);
     expect(wrapper.element).toBe(root);
     expect(wrapper.find('.message-view__body').element).toBe(body);
     expect(wrapper.find('iframe').element).toBe(frame);
@@ -739,26 +716,21 @@ describe('MessageView HTML body rendering', () => {
     wrapper.unmount();
   });
 
-  it('resets the mobile disclosure and metadata scroll for another message', async () => {
-    compactHeaderMedia(true);
+  it('closes the details when another message is opened', async () => {
     const store = await makeSelectedMessage({ text: 'Body', html: '', attachments: [] });
     const wrapper = mount(MessageView, { attachTo: document.body });
     await flushPromises();
     await wrapper.find('.message-view__details-toggle').trigger('click');
-    const metadata = wrapper.find('.message-view__metadata').element;
-    metadata.scrollTop = 80;
     store.messages = [{ ...store.messages[0], id: 8, subject: 'Next message' }];
     store.selectedMessageId = 8;
     await nextTick();
     expect(wrapper.find('.message-view__details-toggle').attributes('aria-expanded')).toBe('false');
-    expect(metadata.scrollTop).toBe(0);
-    expect(visibleMetadata(wrapper)).toContainEqual(['Subject', 'Next message']);
-    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'Subject']);
+    expect(wrapper.get('.message-view__title h2').text()).toBe('Next message');
+    expect(visibleMetadata(wrapper)).toEqual([]);
     wrapper.unmount();
   });
 
-  it('shows full desktop metadata and preserves complete wrapped subjects across responsive changes', async () => {
-    const resize = compactHeaderMedia(false);
+  it('preserves a long subject and keeps the disclosure focused while toggling it', async () => {
     const store = await makeSelectedMessage({ text: 'Body', html: '', attachments: [] });
     const subject = 'UnbrokenSubject'.repeat(30);
     store.messages[0].subject = subject;
@@ -766,38 +738,18 @@ describe('MessageView HTML body rendering', () => {
     store.messages[0].to_text = 'Reader <reader@example.com>';
     const wrapper = mount(MessageView, { attachTo: document.body });
     await flushPromises();
-    const body = wrapper.find('.message-view__body').element;
-    expect(wrapper.find('.message-view__details-toggle').isVisible()).toBe(false);
-    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'To', 'Subject', 'Date']);
+    const control = wrapper.get<HTMLButtonElement>('.message-view__details-toggle');
+    expect(wrapper.get('.message-view__title h2').text()).toBe(subject);
+    control.element.focus();
+    await control.trigger('click');
+    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'To', 'Date']);
     expect(visibleMetadata(wrapper)[0][1]).toContain('<newsletter@example.com>');
-
-    await resize(true);
-    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'Subject']);
-    expect(wrapper.find('.message-view__title h2').text()).toBe(subject);
-    expect(wrapper.find('.message-view__metadata').attributes('tabindex')).toBe('0');
-    await resize(false);
-    expect(visibleMetadata(wrapper).map(([label]) => label)).toEqual(['From', 'To', 'Subject', 'Date']);
-    expect(wrapper.find('.message-view__title h2').text()).toBe(subject);
-    expect(wrapper.find('.message-view__body').element).toBe(body);
+    expect(document.activeElement).toBe(control.element);
+    await control.trigger('click');
+    expect(visibleMetadata(wrapper)).toEqual([]);
+    expect(document.activeElement).toBe(control.element);
     wrapper.unmount();
   });
-
-  it.each(['.message-view__details-toggle', '.message-view__metadata'])(
-    'keeps keyboard focus in the reader when %s stops being focusable on desktop',
-    async (selector) => {
-      const resize = compactHeaderMedia(true);
-      await makeSelectedMessage({ text: 'Body', html: '', attachments: [] });
-      const wrapper = mount(MessageView, { attachTo: document.body });
-      await flushPromises();
-      const body = wrapper.find('.message-view__body').element as HTMLElement;
-      const compactControl = wrapper.find(selector).element as HTMLElement;
-      compactControl.focus();
-      expect(document.activeElement).toBe(compactControl);
-      await resize(false);
-      expect(document.activeElement).toBe(body);
-      wrapper.unmount();
-    },
-  );
 
   it('renders HTML bodies inside a sandboxed iframe via srcdoc, not inline', async () => {
     // Marketing emails ship inline <style> blocks plus <script> stubs.
@@ -1097,7 +1049,7 @@ describe('MessageView HTML body rendering', () => {
     expect(shell.exists()).toBe(true);
     const iframeInShell = shell.find(':scope > iframe.message-view__html-frame');
     expect(iframeInShell.exists()).toBe(true);
-    expect(body.findAll('section, article').length).toBe(0);
+    expect(body.findAll('section, article').map((element) => element.attributes('aria-label'))).toEqual(['Message header']);
 
     const srcdoc = iframe.attributes('srcdoc') ?? '';
 
@@ -1960,7 +1912,7 @@ describe('MessageView HTML body rendering', () => {
     const wrapper = mount(MessageView, { attachTo: document.body });
     await nextTick();
 
-    expect(wrapper.find('.message-view__placeholder').exists()).toBe(false);
+    expect(wrapper.get('.message-view__placeholder').text()).toBe('This message has no body.');
     expect(wrapper.find('iframe.message-view__html-frame').exists()).toBe(false);
     expect(wrapper.find('.message-view__text').exists()).toBe(false);
     // The article and its body container still render; the body is empty.
