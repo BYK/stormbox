@@ -1,5 +1,5 @@
 import { computed, shallowReactive } from 'vue';
-import type { MutationType } from '../constants/states';
+import { MUTATION_TYPE, type MutationType } from '../constants/states';
 import type { Repository } from '../db/repository';
 import { mailActionPatch, type MailActionPatch, type MailActionRow } from '../types/mail-action';
 import { MAIL_UNDO_MS, useMailActionFeedbackStore, type MailUndoGroup, type MailUndoResult } from './mail-action-feedback-store';
@@ -14,6 +14,12 @@ type OutboxInput = {
 
 const FAILURE_LOOKBACK = 10 * 60_000;
 const keywordColumns = { $seen: 'is_seen', $flagged: 'is_flagged', $junk: 'is_junk' } as const;
+
+function changesOnlyReadStatus(type: string, patch: MailActionPatch): boolean {
+  if (type !== MUTATION_TYPE.SET_KEYWORDS) return false;
+  const keywords = [...(patch.add ?? []), ...(patch.remove ?? [])];
+  return keywords.length > 0 && keywords.every((keyword) => keyword.toLowerCase() === '$seen');
+}
 
 export function useJmapMailActions({ repository, account, publish, reload, showNotice }: {
   repository: () => Repository | null;
@@ -128,7 +134,7 @@ export function useJmapMailActions({ repository, account, publish, reload, showN
   }
 
   function reportFailure(row: MailActionRow, patch: MailActionPatch, ownerId: number) {
-    if (displayedErrors.has(row.id)) return;
+    if (changesOnlyReadStatus(row.mutation_type, patch) || displayedErrors.has(row.id)) return;
     displayedErrors.add(row.id);
     let detail: { type?: string; description?: string; result?: { succeededIds?: number[] } } = {};
     try { detail = JSON.parse(row.error_json ?? '{}'); } catch { /* Unknown cause. */ }
@@ -280,7 +286,7 @@ export function useJmapMailActions({ repository, account, publish, reload, showN
       unregister?.();
       preparing.delete(localId);
       publish();
-      if (!undoRequested) {
+      if (!undoRequested && !changesOnlyReadStatus(input.mutationType, patch)) {
         const object = patch.messageIds.length === 1 ? (patch.subject ? `“${patch.subject}”` : 'a message') : `${patch.messageIds.length} messages`;
         feedback.showFailure(`Couldn’t ${patch.failureAction} ${object}.`, async () => {
           if (!current()) return;

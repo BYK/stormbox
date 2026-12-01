@@ -114,6 +114,7 @@ async function readImapActionFailures(db: Connection, ownerId: number, limit: nu
     FROM pending_mutations earlier JOIN attention_imap_accounts a
       ON a.owner_account_id = earlier.account_id AND a.relay_id = json_extract(earlier.request_json, '$.location.accountId')
     WHERE earlier.account_id = ? AND earlier.mutation_type = ? AND earlier.local_status = 'conflicted'
+      AND json_extract(earlier.request_json, '$.action.type') IS NOT 'seen'
     ORDER BY earlier.updated_at DESC, earlier.id DESC LIMIT ?`, [ownerId, MUTATION_TYPE.ATTENTION_IMAP, limit]);
   return rows.map((row) => {
     const action = JSON.parse(String(row.action_json ?? 'null')) as ImapAttentionAction | null;

@@ -795,6 +795,24 @@ describe('Attention cache', () => {
     ]);
   });
 
+  it('rolls back rejected read status changes without surfacing them as action failures', async () => {
+    const { handlers } = fakeRelay();
+    await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });
+    const [mutationId] = (await handlers[DB_RPC.ATTENTION_ENQUEUE_IMAP_ACTION]({
+      ownerId, location: workMessage, action: { type: 'seen', value: false },
+    })).mutationIds;
+    const cachedMessage = async () => (await handlers[DB_RPC.ATTENTION_GET]({ ownerId })).accounts
+      .find(({ relay_id }) => relay_id === 'work')?.messages[0];
+    expect(await cachedMessage()).toMatchObject({ seen: false });
+    await handlers[DB_RPC.ATTENTION_SETTLE_IMAP_ACTION]({
+      mutationId, error: { type: 'imapFlagRejected', message: 'The IMAP server did not apply the requested flag.' },
+    });
+    expect(await cachedMessage()).toMatchObject({ seen: true });
+    expect(await handlers[DB_RPC.ATTENTION_IMAP_ACTION_FAILURES]({ ownerId })).toEqual([]);
+    expect(await engine.get('SELECT local_status FROM pending_mutations WHERE id = ?', [mutationId]))
+      .toEqual({ local_status: 'conflicted' });
+  });
+
   it('retries an unsuperseded failure as a fresh edit and refuses stale retries after a newer edit', async () => {
     const { handlers } = fakeRelay();
     await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });

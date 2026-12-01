@@ -577,6 +577,35 @@ describe('staged JMAP actions', () => {
     expect(useMailActionFeedbackStore().entries).toHaveLength(0);
   });
 
+  it('rolls back read status changes quietly after either a queue or a server rejection', async () => {
+    const { mailStore, repo } = await setupStore({
+      folders: [makeFolder(1, { total_emails: 1 })],
+      views: { 1: { rows: [makeRow(1, { is_seen: 0, keywords_json: '{}' })], total: 1 } },
+    });
+    await mailStore.ensureLoaded(0, 1);
+    let mutation;
+    repo.listMailActions = async () => mutation ? [mutation] : [];
+    repo.cancelMailAction = vi.fn();
+    repo.insertPendingMutation = vi.fn().mockRejectedValueOnce(new Error('The mail queue is unavailable.'))
+      .mockImplementationOnce(async (input) => {
+        mutation = { id: 1, request_json: input.requestJson, mutation_type: input.mutationType,
+          optimistic_patch_json: input.optimisticPatchJson, local_status: 'pending', error_json: null };
+        return mutation;
+      });
+    const feedback = useMailActionFeedbackStore();
+    expect(await mailStore.markManySeen([1], true)).toBe(0);
+    expect(mailStore.messages[0]?.is_seen).toBe(0);
+    expect(feedback.entries).toEqual([]);
+
+    expect(await mailStore.markManySeen([1], true)).toBe(1);
+    expect(mailStore.messages[0]?.is_seen).toBe(1);
+    mutation.local_status = 'conflicted';
+    mutation.error_json = JSON.stringify({ type: 'forbidden' });
+    repo.triggerBroadcast([TABLE_FAMILIES.MUTATIONS]);
+    await vi.waitFor(() => expect(mailStore.messages[0]?.is_seen).toBe(0));
+    expect(feedback.entries).toEqual([]);
+  });
+
   it('restores a rejected edit while keeping an unrelated edit and offers a retry', async () => {
     const { mailStore, repo } = await setupStore({
       folders: [makeFolder(1, { total_emails: 2 }), makeFolder(2, { role: 'trash', name: 'Trash' })],

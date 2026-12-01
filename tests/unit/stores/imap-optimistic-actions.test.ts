@@ -131,6 +131,19 @@ it('rolls back a failed enqueue and leaves other edits in place with a Retry act
   expect(project()).toMatchObject([{ flagged: true, seen: true }]);
 });
 
+it('rolls back a read status change without offering a retry when the queue rejects it', async () => {
+  const store = useImapOptimisticActions();
+  const queue = deferred<{ mutationIds: number[] }>();
+  const repo = { mutateAttentionImapMessage: vi.fn().mockReturnValue(queue.promise) } as unknown as Repository;
+  const marking = store.run(1, repo, [{ entry, action: { type: 'seen', value: true } }], { refresh: vi.fn() });
+  const project = () => store.projectFolder(1, 'work', 'INBOX', '2', [row]);
+  expect(project()).toMatchObject([{ seen: true }]);
+  queue.reject(new Error('The local queue is unavailable.'));
+  expect(await marking).toBe(false);
+  expect(project()).toEqual([row]);
+  expect(useMailActionFeedbackStore().entries).toEqual([]);
+});
+
 it('withdraws a local Retry when a newer action changes the same field', async () => {
   const store = useImapOptimisticActions();
   const feedback = useMailActionFeedbackStore();

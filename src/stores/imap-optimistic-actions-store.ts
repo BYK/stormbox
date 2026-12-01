@@ -224,7 +224,7 @@ export const useImapOptimisticActions = defineStore('imap-optimistic-actions', (
         projections.value = projections.value.filter(({ id }) => id !== item.id);
         unregister?.();
         if (toast !== undefined) feedback.dismiss(toast);
-        if (undoStarted) return false;
+        if (undoStarted || edits.every(({ action }) => action.type === 'seen')) return false;
         const detail = cause instanceof Error ? ` ${cause.message}` : '';
         const message = `Couldn’t ${attempt}.${detail}`;
         if (projections.value.some((later) => projectsOver(item, later))) feedback.showFailure(message);
