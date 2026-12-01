@@ -8,11 +8,16 @@ export interface ConversationReaderMessage {
   timestamp: number;
   unread?: boolean;
 }
+export interface ConversationDisclosure {
+  triggerId: string;
+  panelId: string;
+  collapse: () => void;
+}
 </script>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue';
-import { ArrowLeft, ChevronDown } from '@lucide/vue';
+import { ArrowLeft } from '@lucide/vue';
 
 import { fmtDate } from '../utils/message-row-presentation';
 import { baseThreadSubject } from '../utils/mail-threads';
@@ -56,12 +61,22 @@ const messages = computed(() => [...props.messages].sort((a, b) => a.timestamp -
     changedSubject: baseThreadSubject(message.subject) !== baseThreadSubject(props.subject) ? message.subject : undefined,
   };
 }));
-function toggleMessage(key: string) {
+async function toggleMessage(key: string) {
+  const triggerId = summaryId(key);
+  const restoreFocus = document.getElementById(triggerId) === document.activeElement;
   if (expanded.value.has(key)) expanded.value.delete(key);
   else {
     expanded.value.add(key);
     emit('expand', key);
   }
+  if (restoreFocus) {
+    await nextTick();
+    document.getElementById(triggerId)?.focus({ preventScroll: true });
+  }
+}
+
+function disclosure(key: string): ConversationDisclosure {
+  return { triggerId: summaryId(key), panelId: panelId(key), collapse: () => { void toggleMessage(key); } };
 }
 
 watch(() => props.messages, (items) => {
@@ -99,29 +114,25 @@ watch(() => props.activeKey, async (key) => {
       <ol class="conversation-reader__stack" role="list" aria-label="Messages in conversation">
         <li v-for="message in messages" :key="message.key" class="conversation-reader__message"
           :class="{ 'conversation-reader__message--expanded': expanded.has(message.key) }">
-          <div class="conversation-reader__heading">
-            <h3 class="conversation-reader__summary-heading">
-              <button :id="summaryId(message.key)" type="button" class="conversation-reader__summary"
-                :aria-controls="panelId(message.key)" :aria-expanded="expanded.has(message.key)"
-                :aria-label="expanded.has(message.key) ? `Collapse message from ${message.sender || '(no sender)'}` : undefined"
-                :title="expanded.has(message.key) ? 'Collapse message' : undefined"
-                @click="toggleMessage(message.key)">
-                <MessageReaderAvatar v-if="!expanded.has(message.key)" :sender="message.from || message.sender" />
-                <span v-if="!expanded.has(message.key)" class="conversation-reader__summary-text">
-                  <span class="conversation-reader__sender" :class="{ 'conversation-reader__sender--unread': message.unread }">
-                    {{ message.sender || '(no sender)' }}<span v-if="message.unread" class="conversation-reader__unread-label">, unread</span>
-                  </span>
-                  <span v-if="message.changedSubject" class="conversation-reader__subject">{{ message.changedSubject }}</span>
-                  <span v-if="message.preview" class="conversation-reader__preview">{{ message.preview }}</span>
+          <h3 v-if="!expanded.has(message.key)" class="conversation-reader__summary-heading">
+            <button :id="summaryId(message.key)" type="button" class="conversation-reader__summary"
+              :aria-controls="panelId(message.key)" aria-expanded="false" data-conversation-toggle
+              title="Expand message"
+              @click="toggleMessage(message.key)">
+              <MessageReaderAvatar :sender="message.from || message.sender" />
+              <span class="conversation-reader__summary-text">
+                <span class="conversation-reader__sender" :class="{ 'conversation-reader__sender--unread': message.unread }">
+                  {{ message.sender || '(no sender)' }}<span v-if="message.unread" class="conversation-reader__unread-label">, unread</span>
                 </span>
-                <time v-if="message.date && !expanded.has(message.key)" :datetime="message.dateTime" class="conversation-reader__date">{{ message.date }}</time>
-                <ChevronDown :size="15" aria-hidden="true" class="conversation-reader__chevron" />
-              </button>
-            </h3>
-          </div>
+                <span v-if="message.changedSubject" class="conversation-reader__subject">{{ message.changedSubject }}</span>
+                <span v-if="message.preview" class="conversation-reader__preview">{{ message.preview }}</span>
+              </span>
+              <time v-if="message.date" :datetime="message.dateTime" class="conversation-reader__date">{{ message.date }}</time>
+            </button>
+          </h3>
           <div v-show="expanded.has(message.key)" :id="panelId(message.key)"
             class="conversation-reader__detail" :aria-labelledby="summaryId(message.key)" role="region">
-            <slot v-if="expanded.has(message.key)" :message-key="message.key" :subject="subject || ''" />
+            <slot v-if="expanded.has(message.key)" :message-key="message.key" :subject="subject || ''" :disclosure="disclosure(message.key)" />
           </div>
         </li>
       </ol>
@@ -196,26 +207,9 @@ watch(() => props.activeKey, async (key) => {
 }
 
 .conversation-reader__summary-heading {
-  flex: 1 1 auto;
-  min-width: 0;
   margin: 0;
   font: inherit;
 }
-.conversation-reader__heading { display: flex; align-items: center; }
-.conversation-reader__message--expanded .conversation-reader__heading {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: 12px;
-  inset-inline-end: var(--conversation-gutter);
-}
-.conversation-reader__message--expanded .conversation-reader__summary {
-  justify-content: center;
-  width: 34px;
-  min-height: 34px;
-  padding: 0;
-  border-radius: 6px;
-}
-
 .conversation-reader__summary {
   display: flex;
   align-items: center;
@@ -240,11 +234,6 @@ watch(() => props.activeKey, async (key) => {
   background: var(--control-hover-bg);
 }
 
-.conversation-reader__summary[aria-expanded="true"] .conversation-reader__chevron {
-  rotate: 180deg;
-}
-
-.conversation-reader__chevron,
 .conversation-reader__date {
   flex: 0 0 auto;
   color: var(--muted);
@@ -305,9 +294,7 @@ watch(() => props.activeKey, async (key) => {
 
 
 @media (pointer: coarse) {
-  .conversation-reader__message--expanded .conversation-reader__heading { inset-block-start: 9px; }
-  .conversation-reader__toolbar :deep(.app-icon-button),
-  .conversation-reader__message--expanded .conversation-reader__summary {
+  .conversation-reader__toolbar :deep(.app-icon-button) {
     width: 40px;
     height: 40px;
     flex-basis: 40px;

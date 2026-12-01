@@ -814,10 +814,10 @@ onBeforeUnmount(() => {
             @restore="(bundle, event) => setBundleDisposition(bundle, 'restore', event)"
           />
         </template>
-        <template #default="{ messageKey, subject }">
+        <template #default="{ messageKey, subject, disclosure }">
           <ConversationMessage v-if="conversationSources.has(messageKey)"
             :source="conversationSources.get(messageKey)!" :owner-id="ownerId"
-            :conversation-subject="subject"
+            :conversation-subject="subject" :disclosure="disclosure"
             :repository="repo" :refresh-imap="loadCache" :maximized="maximized"
             @toggle-maximized="readerEvents.toggleMaximized" />
         </template>

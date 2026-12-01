@@ -273,13 +273,18 @@ it('treats a Unified Inbox conversation as one unit while sync is pending', asyn
     await wrapper.get('button[aria-label="Open conversation: Planning"]').trigger('click');
     const thread = wrapper.get('ol[aria-label="Messages in conversation"]');
     expect(thread.findAll('li')).toHaveLength(3);
-    const firstSender = thread.findAll('button.conversation-reader__summary').find((button) => button.text().includes('First sender'))!;
+    const firstSender = thread.findAll('button[data-conversation-toggle]').find((button) => button.text().includes('First sender'))!;
     await firstSender.trigger('click');
     await flushPromises();
     expect(body).toHaveBeenCalledWith(1, { accountId: 'work', mailbox: 'INBOX', uidValidity: '7', uid: 41 }, true);
     expect(thread.text()).toContain('Saved IMAP message body.');
     expect(thread.text()).toContain('JMAP body 42');
-    expect(thread.findAll('.conversation-reader__summary[aria-expanded="true"]')).toHaveLength(2);
+    expect(thread.findAll('button[data-conversation-toggle][aria-expanded="true"]')).toHaveLength(2);
+    await thread.get('button[aria-label="Collapse message from First sender"]').trigger('click');
+    expect(thread.text()).not.toContain('Saved IMAP message body.');
+    expect(thread.text()).toContain('JMAP body 42');
+    await thread.findAll('button[data-conversation-toggle]').find((button) => button.text().includes('First sender'))!.trigger('click');
+    await flushPromises();
 
     jmapRows = cachedThread = [older];
     notify([TABLE_FAMILIES.MESSAGES]);

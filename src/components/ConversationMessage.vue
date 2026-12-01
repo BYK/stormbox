@@ -16,6 +16,7 @@ import { useAuthStore } from '../stores/auth-store';
 import { useMailStore } from '../stores/mail-store';
 import type { ImapAttentionAction } from '../sync/backends/imap/attention-relay';
 import type { MessageAddress } from '../utils/reply';
+import type { ConversationDisclosure } from './ConversationReader.vue';
 import MessageView from './MessageView.vue';
 
 const props = defineProps<{
@@ -25,6 +26,7 @@ const props = defineProps<{
   refreshImap: () => void | Promise<void>;
   maximized: boolean;
   conversationSubject?: string;
+  disclosure?: ConversationDisclosure;
 }>();
 const emit = defineEmits<{ toggleMaximized: [] }>();
 const mailStore = useMailStore();
@@ -107,6 +109,6 @@ watch(jmapId, (id, _old, onCleanup) => {
 
 <template>
   <MessageView v-if="jmapView || imapView" :jmap="jmapView" :imap="imapView"
-    in-conversation :conversation-subject="conversationSubject" :show-back="false" :maximized="maximized"
+    in-conversation :conversation-subject="conversationSubject" :disclosure="disclosure" :show-back="false" :maximized="maximized"
     @toggle-maximized="emit('toggleMaximized')" @imap-action="runImapAction" @imap-compose="imap.composeResponse" />
 </template>

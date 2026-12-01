@@ -558,7 +558,7 @@ it('batches a conversation action and advances the stacked reader after deleting
     await head.get('[aria-label^="Open conversation"]').trigger('click');
     await flushPromises();
     const stack = wrapper.get('[aria-label="Messages in conversation"]');
-    const summaries = stack.findAll('.conversation-reader__summary');
+    const summaries = stack.findAll('button[data-conversation-toggle]');
     expect(summaries.map((button) => button.attributes('aria-expanded'))).toEqual(['false', 'true']);
     expect(stack.get('.message-view__identity [aria-label="Message toolbar"]').text()).toContain('Reply');
     const toolbar = wrapper.get('.conversation-reader__toolbar');
@@ -590,7 +590,8 @@ it('batches a conversation action and advances the stacked reader after deleting
 
     await summaries[0].trigger('click');
     await flushPromises();
-    expect(summaries.map((button) => button.attributes('aria-expanded'))).toEqual(['true', 'true']);
+    expect(stack.findAll('button[data-conversation-toggle]').map((button) => button.attributes('aria-expanded')))
+      .toEqual(['true', 'true']);
     const originalPanel = stack.get(`[id="${summaries[0].attributes('aria-controls')}"]`);
     expect(originalPanel.text()).toContain('Body of message 17');
     const originalCard = stack.findAll('.conversation-reader__message')[0];
@@ -600,8 +601,8 @@ it('batches a conversation action and advances the stacked reader after deleting
       1, { accountId: 'work', mailbox: 'INBOX', uidValidity: '3', uid: 17 }, { type: 'trash' }, true,
     );
     expect(messages.map(({ uid }) => uid)).toEqual([17, 18]);
-    expect(stack.findAll('.conversation-reader__summary')).toHaveLength(1);
-    expect(stack.get('.conversation-reader__summary[aria-expanded="true"]').attributes('aria-label')).toContain('Follow-up sender');
+    expect(stack.findAll('button[data-conversation-toggle]')).toHaveLength(1);
+    expect(stack.get('button[data-conversation-toggle][aria-expanded="true"]').attributes('aria-label')).toContain('Follow-up sender');
     expect(wrapper.find('[aria-label="Message header"]').text()).toContain('Follow-up sender');
 
     gate.resolve();
@@ -665,12 +666,12 @@ it('keeps native conversation selection within the remaining messages and closes
     await flushPromises();
     expect(mail.selectedMessageId).toBe(19);
     const stack = wrapper.get('[aria-label="Messages in conversation"]');
-    expect(stack.findAll('.conversation-reader__summary')).toHaveLength(3);
+    expect(stack.findAll('button[data-conversation-toggle]')).toHaveLength(3);
     await stack.get('button[aria-label="Delete"]').trigger('click');
     await flushPromises();
     expect(move.mock.calls[0][0]).toEqual([19]);
     expect(mail.selectedMessageId).toBe(18);
-    expect(stack.get('.conversation-reader__summary[aria-expanded="true"]').attributes('aria-label')).toContain('Sender 18');
+    expect(stack.get('button[data-conversation-toggle][aria-expanded="true"]').attributes('aria-label')).toContain('Sender 18');
     expect(stack.text()).toContain('Body of native message 18');
 
     const toolbar = wrapper.get('.conversation-reader__toolbar');

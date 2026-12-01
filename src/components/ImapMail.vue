@@ -1398,10 +1398,10 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
           <AppIconButton v-if="conversationEntries.every(canDeleteEntry)" danger title="Delete conversation" aria-label="Delete conversation"
             @click="runActions(conversationEntries, { type: 'delete' })"><Trash2 :size="18" /></AppIconButton>
         </template>
-        <template #default="{ messageKey, subject }">
+        <template #default="{ messageKey, subject, disclosure }">
           <ConversationMessage v-if="conversationSources.has(messageKey)"
             :source="conversationSources.get(messageKey)!" :owner-id="ownerId"
-            :conversation-subject="subject"
+            :conversation-subject="subject" :disclosure="disclosure"
             :repository="repo" :refresh-imap="refreshLocalImap" :maximized="maximized"
             @toggle-maximized="maximized = !maximized" />
         </template>

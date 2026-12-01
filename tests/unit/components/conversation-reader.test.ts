@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import { nextTick } from 'vue';
+import { h, nextTick } from 'vue';
 
-import ConversationReader, { type ConversationReaderMessage } from '../../../src/components/ConversationReader.vue';
+import ConversationReader, { type ConversationDisclosure, type ConversationReaderMessage } from '../../../src/components/ConversationReader.vue';
 
 describe('ConversationReader', () => {
   it('keeps multiple readers open in chronological order and collapses them independently', async () => {
@@ -18,14 +18,21 @@ describe('ConversationReader', () => {
       props: { subject: 'Shared conversation', messages, activeKey: later.key, backLabel: 'Back to inbox' },
       slots: {
         actions: '<button type="button">Archive conversation</button>',
-        default: '<article data-test="message-detail">Message reader</article>',
+        default: ({ disclosure, messageKey }: { disclosure: ConversationDisclosure; messageKey: string }) => [
+          h('button', {
+            id: disclosure.triggerId, 'data-conversation-toggle': '',
+            'aria-controls': disclosure.panelId, 'aria-expanded': 'true', onClick: disclosure.collapse,
+          }, messageKey === earlier.key ? 'Ada' : 'Grace'),
+          h('article', { 'data-test': 'message-detail' }, 'Message reader'),
+        ],
       },
     });
 
     try {
       await nextTick();
       const list = wrapper.get('[aria-label="Messages in conversation"]');
-      const [first, second] = list.findAll('button');
+      const toggles = () => list.findAll<HTMLButtonElement>('button[data-conversation-toggle]');
+      const [first, second] = toggles();
       const reader = wrapper.get('[data-test="message-detail"]').element;
       const firstPanel = document.getElementById(first.attributes('aria-controls'));
       const secondPanel = document.getElementById(second.attributes('aria-controls'));
@@ -35,23 +42,23 @@ describe('ConversationReader', () => {
       expect(first.text()).toContain('Earlier reply');
       expect(first.text()).not.toContain('https://example.org');
       expect(first.text()).toContain('unread');
-      expect(second.attributes('aria-label')).toBe('Collapse message from Grace');
+      expect(second.text()).toBe('Grace');
       expect(first.attributes('aria-expanded')).toBe('false');
       expect(second.attributes('aria-expanded')).toBe('true');
       expect(secondPanel?.contains(reader)).toBe(true);
 
       first.element.focus();
       await first.trigger('click');
-      expect(first.attributes('aria-expanded')).toBe('true');
-      expect(second.attributes('aria-expanded')).toBe('true');
+      expect(toggles().map((button) => button.attributes('aria-expanded'))).toEqual(['true', 'true']);
       expect(firstPanel?.querySelector('[data-test="message-detail"]')).toBeTruthy();
       expect(secondPanel?.contains(reader)).toBe(true);
-      expect(document.activeElement).toBe(first.element);
+      expect(document.activeElement).toBe(toggles()[0].element);
 
+      second.element.focus();
       await second.trigger('click');
       expect(secondPanel?.contains(reader)).toBe(false);
-      expect(first.attributes('aria-expanded')).toBe('true');
-      expect(second.attributes('aria-expanded')).toBe('false');
+      expect(toggles().map((button) => button.attributes('aria-expanded'))).toEqual(['true', 'false']);
+      expect(document.activeElement).toBe(toggles()[1].element);
 
       await wrapper.get('button[aria-label="Back to inbox"]').trigger('click');
       expect(wrapper.emitted('back')).toEqual([[]]);

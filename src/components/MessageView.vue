@@ -66,6 +66,7 @@ import replyIcon from '../assets/icons/tb-reply.svg?raw';
 import replyAllIcon from '../assets/icons/tb-reply-all.svg?raw';
 import AppButton from './AppButton.vue';
 import AppIconButton from './AppIconButton.vue';
+import type { ConversationDisclosure } from './ConversationReader.vue';
 import AttentionActionMenu from './AttentionActionMenu.vue';
 import MaximizeButton from './MaximizeButton.vue';
 import MessageAttachmentBar from './MessageAttachmentBar.vue';
@@ -89,6 +90,7 @@ const props = withDefaults(defineProps<{
   backLabel?: string;
   inConversation?: boolean;
   conversationSubject?: string;
+  disclosure?: ConversationDisclosure;
   jmap?: { row: MessageRow; folderId: number; body: MessageBody | null; addresses: MessageAddress[]; error?: string };
   imap?: {
     id: string;
@@ -1189,7 +1191,14 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           <div class="message-view__identity">
             <MessageReaderAvatar :sender="viewMessage.from_text" />
             <div class="message-view__participants">
-              <div class="message-view__sender" :title="viewMessage.from_text || undefined">{{ senderText }}</div>
+              <h3 v-if="disclosure" class="message-view__sender-heading">
+                <button :id="disclosure.triggerId" type="button" data-conversation-toggle
+                  class="message-view__sender message-view__sender-toggle"
+                  aria-expanded="true" :aria-controls="disclosure.panelId"
+                  :aria-label="`Collapse message from ${senderText}`" title="Collapse message"
+                  @click="disclosure.collapse">{{ senderText }}</button>
+              </h3>
+              <div v-else class="message-view__sender" :title="viewMessage.from_text || undefined">{{ senderText }}</div>
               <button type="button" class="message-view__details-toggle" :aria-expanded="headerExpanded"
                 :aria-controls="metadataId" :aria-label="detailsLabel"
                 @click="headerExpanded = !headerExpanded">
@@ -1365,7 +1374,6 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 }
 .message-view--conversation .message-view__identity {
   gap: var(--conversation-avatar-gap, 10px);
-  padding-inline-end: 40px;
 }
 .message-view--conversation :is(.message-view__metadata, .message-view__tags, .message-view__changed-subject) {
   margin-inline-start: calc(36px + var(--conversation-avatar-gap, 10px));
@@ -1416,6 +1424,27 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   white-space: nowrap;
 }
 .message-view__sender { font-size: 14px; font-weight: 650; }
+.message-view__sender-heading { margin: 0; font: inherit; }
+.message-view__sender-toggle {
+  display: block;
+  max-inline-size: 100%;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.message-view__sender-toggle:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.message-view__sender-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .message-view__details-toggle {
   display: flex;
   align-items: center;
