@@ -181,7 +181,7 @@ const authStore = useAuthStore();
 const composeStore = useComposeStore();
 const settingsStore = useSettingsStore();
 const shortcutScheme = computed(() => settingsStore.get('shortcutScheme'));
-const hasReaderShortcuts = computed(() => props.backLabel != null || props.imap != null || props.inConversation);
+const hasReaderShortcuts = computed(() => !props.showBack || props.backLabel != null || props.imap != null || props.inConversation);
 /** Toolbar title with the key the active scheme binds, e.g. `Reply (R)`. */
 function actionTitle(label: string, action: ShortcutAction): string {
   return props.maximized && !hasReaderShortcuts.value ? label : titleWithShortcut(label, action, shortcutScheme.value);
@@ -199,8 +199,7 @@ function onReadingKeyDown(event: KeyboardEvent) {
     void toggleMaximized();
     return;
   }
-  // A reader with its own Back action belongs to a view whose list
-  // cannot safely dispatch message shortcuts through the primary column.
+  // Inline and account-specific readers handle shortcuts in their own view.
   if (!hasReaderShortcuts.value || !viewMessage.value || isPendingScheduled.value) return;
   const action = resolveShortcut(event, shortcutScheme.value)?.action;
   const handler = readerShortcut(action);

@@ -1077,7 +1077,7 @@ function unwatchSystemTheme() {
           v-if="(displayedMessageView || showInlineMessageView) && !imapFolderSelected && !mailSearchActive"
           v-show="displayedMessageView || inlineReaderTarget != null"
           ref="nativeReader"
-          :back-label="showInlineMessageView ? 'Close message' : undefined"
+          :show-back="!showInlineMessageView"
           :maximized="messageViewMaximized"
           @back="closeInlineMessage"
           @toggle-maximized="messageViewMaximized = !messageViewMaximized"

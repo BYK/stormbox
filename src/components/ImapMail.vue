@@ -1129,11 +1129,11 @@ async function runActions(targets: readonly ThreadEntry[], action: MailListActio
 }
 
 function rowHoverActions(item: ListRow) {
-  return item.key !== inlineConversationKey.value && !item.targets.some((target) => target.kind === 'jmap' && isScheduledMessage(target.row));
+  return !item.targets.some((target) => target.kind === 'jmap' && isScheduledMessage(target.row));
 }
 
 function rowSwipeActions(item: ListRow) {
-  if (selection.hasSelection.value || !rowHoverActions(item)) return undefined;
+  if (selection.hasSelection.value || item.key === inlineConversationKey.value || !rowHoverActions(item)) return undefined;
   return mailSwipeOptions(item.targets.some(({ row }) => Number(row.is_seen) === 0),
     item.targets.every(canArchiveEntry), role.value !== 'trash' && item.targets.every(canDeleteEntry));
 }
@@ -1354,7 +1354,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
           >
             <template #after-row>
               <InlineMailReader v-if="readingInline && inlineAnchorKey === item.key" :id="inlineReaderId"
-                :conversation="inlineConversationKey === item.key && conversationEntries.length > 1">
+                :conversation="inlineConversationKey === item.key">
                 <div :ref="(element) => setInlineTarget(item.key, element)" class="imap-mail__inline-target" />
               </InlineMailReader>
             </template>
@@ -1375,8 +1375,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
       :class="{ 'imap-mail__reader--inline': readingInline }" tabindex="-1">
       <ConversationReader v-if="threadReaderOpen && activeMessageKey" class="imap-mail__reader-content"
         :subject="threadSubject(conversationEntries[0]?.subject)" :messages="conversationMessages" :active-key="activeMessageKey"
-        :inline="readingInline && conversationEntries.length > 1"
-        :back-label="readingInline ? 'Collapse conversation' : undefined"
+        :inline="readingInline"
         @expand="lastExpandedMessageKey = $event" @back="backToList">
         <template #actions>
           <AppIconButton v-if="!conversationEntries.some((entry) => entry.kind === 'jmap' && isScheduledMessage(entry.row))"
@@ -1408,7 +1407,7 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
         </template>
       </ConversationReader>
       <div v-else class="imap-mail__reader-content">
-        <MessageView v-if="jmapReading || readerProps" :imap="readerProps" :maximized="maximized" :back-label="readingInline ? 'Collapse message' : 'Back'"
+        <MessageView v-if="jmapReading || readerProps" :imap="readerProps" :maximized="maximized" :show-back="!readingInline" back-label="Back"
           @back="backToList" @toggle-maximized="maximized = !maximized"
           @imap-action="reader.current.value && reader.runAction(reader.current.value, $event)"
           @imap-compose="reader.composeResponse" />

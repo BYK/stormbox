@@ -230,6 +230,7 @@ const rowLabel = computed(() => [
         class="msg-list__item"
         :class="{
           'msg-list__item--with-controls': hoverActions || $slots.controls,
+          'msg-list__item--reading-conversation': readingConversation,
           'msg-list__item--in-flow': inFlow,
           'msg-list__item--shared-subject': sharedSubject,
           'has-tag-menu': tagMenuOpen,
@@ -248,8 +249,8 @@ const rowLabel = computed(() => [
           :aria-current="inFlow && focused ? true : undefined"
           :aria-expanded="expanded"
           :aria-controls="readerControls"
-          :aria-label="`Open ${rowKind}: ${rowTitle}${isUnread ? ', unread' : ''}`"
-          :title="rowKind === 'conversation' ? displaySubject : context ? preview : undefined"
+          :aria-label="`${expanded ? 'Collapse' : 'Open'} ${rowKind}: ${rowTitle}${isUnread ? ', unread' : ''}`"
+          :title="expanded ? `Collapse ${rowKind}` : rowKind === 'conversation' ? displaySubject : context ? preview : undefined"
         />
         <div v-if="selectable" class="msg-list__state">
           <label class="msg-list__check" draggable="false" @click.stop>
@@ -346,6 +347,19 @@ const rowLabel = computed(() => [
               <Star :size="17" :stroke-width="1.75" :fill="isFlagged ? '#facc15' : 'none'" />
             </button>
             <button
+              v-if="readingConversation"
+              type="button"
+              class="msg-list__action"
+              :tabindex="controlTabIndex"
+              data-message-control
+              :title="isUnread ? 'Mark as read' : 'Mark as unread'"
+              :aria-label="isUnread ? 'Mark as read' : 'Mark as unread'"
+              :disabled="actionsDisabled"
+              @click="emit('swipe-action', isUnread ? 'read' : 'unread', openButton)"
+            >
+              <component :is="isUnread ? MailOpen : Mail" :size="17" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+            <button
               v-if="archiveAction"
               type="button"
               class="msg-list__action"
@@ -376,7 +390,7 @@ const rowLabel = computed(() => [
                 :disabled="actionsDisabled" @click="openTags">
                 <MessageTagStack :tags="tags" /> Tags
               </button>
-              <button v-if="swipeActions" type="button" class="app-dropdown__item" role="menuitem" tabindex="-1"
+              <button v-if="swipeActions || readingConversation" type="button" class="app-dropdown__item" role="menuitem" tabindex="-1"
                 :disabled="actionsDisabled" @click="closeContainingDropdown($event, true); emit('swipe-action', isUnread ? 'read' : 'unread', openButton)">
                 <component :is="isUnread ? MailOpen : Mail" :size="16" aria-hidden="true" />
                 {{ isUnread ? 'Mark as read' : 'Mark as unread' }}
@@ -520,8 +534,7 @@ const rowLabel = computed(() => [
 }
 .msg-list__item:focus-within .msg-list__check { opacity: 1; }
 
-/* Both Mail and Attention place their controls over the summary. This
-   keeps the same text layout regardless of which commands are present. */
+/* Closed rows and compact cards overlay actions to keep the list aligned. */
 .msg-list__row-controls {
   position: absolute;
   z-index: 2;
@@ -549,25 +562,41 @@ const rowLabel = computed(() => [
 .msg-list__item:has(.msg-list__preview) > .msg-list__row-controls {
   inset-block-start: calc(50% - 10px);
 }
+.msg-list__item--reading-conversation.msg-list__item--with-controls:not(.msg-list--card *) {
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+}
+.msg-list__item--reading-conversation:not(.msg-list--card *) > .msg-list__row-controls {
+  position: relative;
+  grid-column: 3;
+  inset: auto;
+  translate: none;
+}
+.msg-list__item--reading-conversation:not(.msg-list--card *) > .msg-list__row-controls::before {
+  display: none;
+}
 .msg-list--card .msg-list__item > .msg-list__row-controls {
   inset-block: auto 2px;
   translate: none;
 }
+.msg-list--card .msg-list__item--reading-conversation > .msg-list__row-controls
+  :deep(:is(.msg-list__action, .app-icon-button, .attention-action-menu__trigger)) {
+  height: 28px;
+}
 @media (hover: hover) and (pointer: fine) {
-  .msg-list__item:not(:hover, :focus-within, .has-tag-menu, :has(details[open])) > .msg-list__row-controls {
+  .msg-list__item:not(:hover, :focus-within, .has-tag-menu, .msg-list__item--reading-conversation, :has(details[open])) > .msg-list__row-controls {
     opacity: 0;
     pointer-events: none;
   }
   /* Mail enters the row through the checkbox with F2, then exposes these
      arrow-key controls. Attention's slotted buttons stay in the Tab order. */
-  .msg-list__item:not(:hover, :focus-within, .has-tag-menu) .msg-list__actions {
+  .msg-list__item:not(:hover, :focus-within, .has-tag-menu, .msg-list__item--reading-conversation) .msg-list__actions {
     visibility: hidden;
   }
-  .msg-list__item--with-controls:is(:hover, :focus-within, .has-tag-menu, :has(details[open]))
+  .msg-list__item--with-controls:is(:hover, :focus-within, .has-tag-menu, .msg-list__item--reading-conversation, :has(details[open]))
     .msg-list__summary :is(.msg-list__icons, .msg-list__date) {
     visibility: hidden;
   }
-  .msg-list--card .msg-list__item--with-controls:is(:hover, :focus-within, .has-tag-menu, :has(details[open]))
+  .msg-list--card .msg-list__item--with-controls:is(:hover, :focus-within, .has-tag-menu, .msg-list__item--reading-conversation, :has(details[open]))
     .msg-list__summary :is(.msg-list__icons, .msg-list__date) {
     visibility: visible;
   }
@@ -693,10 +722,18 @@ const rowLabel = computed(() => [
 
 .msg-list__summary {
   display: grid;
-  grid-template-columns: clamp(86px, 28%, 200px) minmax(0, 1fr) auto auto;
+  --row-sender-width: clamp(86px, 28%, 200px);
+  grid-template-columns: var(--row-sender-width) minmax(0, 1fr) auto auto;
   grid-template-areas: "from subject icons date";
   align-items: baseline;
   column-gap: 8px;
+}
+.msg-list__item--reading-conversation.msg-list__item--with-controls:not(.msg-list--card *) .msg-list__summary {
+  grid-template-columns: var(--row-sender-width) minmax(0, 1fr);
+  grid-template-areas: "from subject";
+}
+.msg-list__item--reading-conversation.msg-list__item--with-controls:not(.msg-list--card *) .msg-list__summary :is(.msg-list__icons, .msg-list__date) {
+  display: none;
 }
 .msg-list__from {
   grid-area: from;

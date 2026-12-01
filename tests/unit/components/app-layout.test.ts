@@ -218,9 +218,9 @@ function mountApp({ realMessageList = false, realMailSearch = false } = {}) {
           template: '<section class="msg-list" :data-filter="quickFilterQuery">list</section>',
         },
         MessageView: realMessageList ? {
-          props: ['backLabel', 'maximized'],
+          props: { backLabel: String, maximized: Boolean, showBack: { type: Boolean, default: true } },
           emits: ['back', 'toggle-maximized'],
-          template: '<section class="message-view"><button :aria-label="backLabel || \'Back\'" @click="$emit(\'back\')">Back</button><button aria-label="Toggle full reader" @click="$emit(\'toggle-maximized\')">Maximize</button></section>',
+          template: '<section class="message-view"><button v-if="showBack" class="message-view__action--back" :aria-label="backLabel || \'Back\'" @click="$emit(\'back\')">Back</button><button aria-label="Toggle full reader" @click="$emit(\'toggle-maximized\')">Maximize</button></section>',
         } : { template: '<section class="message-view">view</section>' },
         // Carries the card the compose spotlights stage, the header controls
         // they press, and the schedule trigger the composeSchedule beacon anchors
@@ -1755,7 +1755,9 @@ describe('App mail layout', () => {
       await flushPromises();
       expect(secondList().get('.message-view').element).toBe(reader);
 
-      await wrapper.get('button[aria-label="Close message"]').trigger('click');
+      expect(secondList().find('.message-view__action--back').exists()).toBe(false);
+      expect(rowButton().attributes('aria-label')).toMatch(/^Collapse message:/);
+      await rowButton().trigger('click');
       expect(wrapper.find('.message-view').exists()).toBe(false);
       expect(secondList().get('[data-index="1"]').attributes('style')).toContain('translateY(64px)');
       expect(rowButton().attributes('aria-expanded')).toBe('false');

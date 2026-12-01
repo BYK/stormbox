@@ -76,7 +76,6 @@ const maximized = ref(false);
 const inlineReading = useInlineReading();
 const inPlace = computed(() => inlineReading.value && !maximized.value);
 const readerTarget = computed(() => (inPlace.value && inlineTarget.value) || reader.value);
-const readerBackLabel = computed(() => inPlace.value ? 'Collapse reader' : 'Back to Attention');
 let openingButton: HTMLElement | undefined;
 const pushRegistration = shallowRef<ServiceWorkerRegistration>();
 const pushKey = shallowRef<Uint8Array<ArrayBuffer>>();
@@ -625,7 +624,8 @@ function setBundleDisposition(bundle: TriageBundle, disposition: Parameters<type
 }
 
 const readerProps = computed(() => ({
-  backLabel: readerBackLabel.value,
+  backLabel: 'Back to Attention',
+  showBack: !inPlace.value,
   maximized: maximized.value,
   imap: imapReader.value,
 }));
@@ -798,8 +798,8 @@ onBeforeUnmount(() => {
         :subject="threadSubject(activeBundle.messages.at(-1)?.message.subject)"
         :messages="conversationMessages"
         :active-key="activeMessageKey"
-        :inline="inPlace && activeBundle.messages.length > 1"
-        :back-label="inPlace ? 'Collapse conversation' : readerBackLabel"
+        :inline="inPlace"
+        back-label="Back to Attention"
         @back="backToList"
       >
         <template #actions>

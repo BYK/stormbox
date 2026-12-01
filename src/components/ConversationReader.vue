@@ -85,14 +85,14 @@ watch(() => props.activeKey, async (key) => {
 <template>
   <section class="conversation-reader" :class="{ 'conversation-reader--inline': inline }"
     :aria-labelledby="inline ? undefined : titleId" :aria-label="inline ? subject || '(no subject)' : undefined">
-    <header class="conversation-reader__header">
+    <header v-if="!inline" class="conversation-reader__header">
       <div class="conversation-reader__toolbar" role="group" aria-label="Conversation toolbar">
         <AppIconButton :title="backLabel" :aria-label="backLabel" @click="emit('back')">
           <ArrowLeft :size="18" :stroke-width="1.65" aria-hidden="true" />
         </AppIconButton>
         <div v-if="$slots.actions" class="conversation-reader__actions" role="group" aria-label="Conversation actions"><slot name="actions" /></div>
       </div>
-      <h2 v-if="!inline" :id="titleId" class="conversation-reader__title">{{ subject || '(no subject)' }}</h2>
+      <h2 :id="titleId" class="conversation-reader__title">{{ subject || '(no subject)' }}</h2>
     </header>
 
     <div ref="timeline" class="conversation-reader__scroll">
@@ -146,6 +146,7 @@ watch(() => props.activeKey, async (key) => {
   --conversation-text-inset: calc(var(--conversation-gutter) + 36px + var(--conversation-avatar-gap));
 }
 .conversation-reader--inline {
+  grid-template-rows: minmax(0, 1fr);
   height: auto;
   max-height: var(--inline-reader-height, 65cqh);
 }

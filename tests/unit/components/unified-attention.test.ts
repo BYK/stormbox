@@ -801,9 +801,12 @@ it('opens conversations or individual messages under their rows when Read in pla
     expect(head.attributes('aria-controls')).toBe(inline.attributes('id'));
     expect(head.attributes('aria-expanded')).toBe('true');
     expect(inline.find('[aria-label="Messages in conversation"]').exists()).toBe(true);
-    expect(inline.find('.conversation-reader__toolbar [aria-label="Mark conversation done"]').exists()).toBe(true);
-    expect(inline.find('.conversation-reader__title').exists()).toBe(false);
+    expect(inline.find('.conversation-reader__header').exists()).toBe(false);
+    const rowActions = row.get('.msg-list__item--reading-conversation > .msg-list__row-controls');
+    expect(rowActions.find('button[aria-label="Mark done"]').exists()).toBe(true);
+    expect(rowActions.find('summary[aria-label="Conversation actions"]').exists()).toBe(true);
     expect(row.findAll('summary[aria-label="Conversation actions"]')).toHaveLength(1);
+    expect(head.attributes('aria-label')).toMatch(/^Collapse conversation:/);
     expect(inline.get('.conversation-reader__message--expanded .message-view__metadata').isVisible()).toBe(false);
     const headerDetails = inline.get('[aria-label^="Show message details"]');
     await headerDetails.trigger('click');
@@ -823,7 +826,7 @@ it('opens conversations or individual messages under their rows when Read in pla
     await maximizedReader.findAll('button').find((button) => button.text() === 'Restore message view')!.trigger('click');
     await flushPromises();
     expect(row.get('[data-inline-mail-reader] .message-view').element).toBe(messageView);
-    await row.get('[aria-label="Collapse conversation"]').trigger('click');
+    await head.trigger('click');
     expect(row.find('[data-inline-mail-reader]').exists()).toBe(false);
     expect(document.activeElement).toBe(head.element);
 
@@ -836,7 +839,8 @@ it('opens conversations or individual messages under their rows when Read in pla
     expect(childReader.find('.message-view').exists()).toBe(true);
     expect(childReader.find('.conversation-reader').exists()).toBe(false);
     expect(child.attributes('aria-controls')).toBe(childReader.attributes('id'));
-    await childReader.get('[aria-label="Collapse reader"]').trigger('click');
+    expect(childReader.find('.message-view__action--back').exists()).toBe(false);
+    await child.trigger('click');
     expect(document.activeElement).toBe(child.element);
 
     await child.trigger('click');

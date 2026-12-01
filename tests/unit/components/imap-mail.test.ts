@@ -151,7 +151,8 @@ it('shows a failed Google account in Mail and makes its messages available after
     expect(row.get('[data-inline-mail-reader] .message-view').element).toBe(reader);
     expect(row.get('.msg-list__open').attributes('aria-expanded')).toBe('true');
     expect(wrapper.classes()).not.toContain('imap-mail--reading');
-    await row.get('button[aria-label="Collapse message"]').trigger('click');
+    expect(row.find('.message-view__action--back').exists()).toBe(false);
+    await row.get('button[aria-label^="Collapse message:"]').trigger('click');
     expect(row.find('[data-inline-mail-reader]').exists()).toBe(false);
     expect(document.activeElement).toBe(row.get('.msg-list__open').element);
 
@@ -163,7 +164,7 @@ it('shows a failed Google account in Mail and makes its messages available after
     await flushPromises();
     expect(row.classes()).not.toContain('is-unread');
     expect(row.get('[data-inline-mail-reader]').text()).toContain('Work message body.');
-    await row.get('button[aria-label="Collapse message"]').trigger('click');
+    await row.get('button[aria-label^="Collapse message:"]').trigger('click');
     expect(wrapper.find('.imap-mail__rows > li').exists()).toBe(false);
   } finally {
     wrapper.unmount();
@@ -300,10 +301,13 @@ it('treats a Unified Inbox conversation as one unit while sync is pending', asyn
     await flushPromises();
     const inline = wrapper.get('[data-inline-mail-reader]');
     expect(inline.findAll('ol[aria-label="Messages in conversation"] > li')).toHaveLength(3);
-    expect(inline.find('.conversation-reader__toolbar [aria-label="Tag conversation"]').exists()).toBe(true);
-    expect(inline.find('.conversation-reader__title').exists()).toBe(false);
+    expect(inline.find('.conversation-reader__header').exists()).toBe(false);
+    const rowActions = wrapper.get('.msg-list__item--reading-conversation > .msg-list__row-controls');
+    const actionLabels = rowActions.findAll('button.msg-list__action').map((action) => action.attributes('aria-label'));
+    expect(actionLabels).toEqual(['Tag', 'Star', 'Mark as read', 'Delete']);
+    expect(wrapper.get('button[aria-label^="Collapse conversation: Planning"]').attributes('aria-controls')).toBe(inline.attributes('id'));
     expect(wrapper.findAll('.imap-mail__nested')).toHaveLength(0);
-    await inline.get('button[aria-label="Delete conversation"]').trigger('click');
+    await rowActions.get('button[aria-label="Delete"]').trigger('click');
     expect(mutateImap).toHaveBeenLastCalledWith(1, { accountId: 'work', mailbox: 'INBOX', uidValidity: '7', uid: 41 },
       { type: 'trash' }, true, expect.any(Number));
     expect(destroyJmap).toHaveBeenCalledWith([40, 42], expect.objectContaining({ sourceFolderId: 23 }));

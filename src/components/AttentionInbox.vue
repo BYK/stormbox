@@ -433,7 +433,7 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
           @toggle-stack="toggleBundle(bundle)"
           @swipe-action="(action, trigger) => swipeBundle(bundle, action, trigger)"
         >
-          <template v-if="inlineKey !== bundleKey(bundle) || bundle.messages.length <= 1" #controls>
+          <template #controls>
             <AttentionRowMenu
               :ref="(menu) => setSwipeMenu(bundle.id, menu)"
               :row="bundleRow(bundle)"
