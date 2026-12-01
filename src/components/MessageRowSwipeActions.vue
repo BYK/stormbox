@@ -35,7 +35,7 @@ const actions = {
 <style scoped>
 .msg-list__swipe-actions {
   position: absolute;
-  inset: var(--swipe-card-inset, 0) 0 0;
+  inset: 0;
   display: flex;
   justify-content: flex-end;
   background: var(--panel2);

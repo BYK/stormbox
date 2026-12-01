@@ -1331,7 +1331,8 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
             :focused="rowFocused(item)" :cursor="focusedId === item.key" :selected="rowChecked(item)"
             :expanded="inlineReading ? readingInline && inlineAnchorKey === item.key : undefined"
             :reader-controls="readingInline && inlineAnchorKey === item.key ? inlineReaderId : undefined"
-            :selection-mixed="rowMixed(item)" :conversation-count="item.stack ? item.targets.length : undefined" :draggable="false"
+            :selection-mixed="rowMixed(item)" :conversation-members="item.stack ? item.targets.map(({ row }) => row) : undefined"
+            :draggable="false"
             :stack-expanded="item.stack ? expandedThreads.has(item.stack.key) : undefined"
             :stack-subject="item.stackSubject"
             :shows-recipients="folderShowsRecipients({ role })"
@@ -1352,7 +1353,8 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
             @toggle-stack="item.stack && toggleThread(item.stack.key)"
           >
             <template #after-row>
-              <InlineMailReader v-if="readingInline && inlineAnchorKey === item.key" :id="inlineReaderId">
+              <InlineMailReader v-if="readingInline && inlineAnchorKey === item.key" :id="inlineReaderId"
+                :conversation="inlineConversationKey === item.key && conversationEntries.length > 1">
                 <div :ref="(element) => setInlineTarget(item.key, element)" class="imap-mail__inline-target" />
               </InlineMailReader>
             </template>
@@ -1446,8 +1448,8 @@ defineExpose({ canCompose, clearFolder, openJmapFolder, startCompose, submitSear
 .imap-mail__reader { min-height: 0; min-width: 0; border-inline-start: 1px solid var(--border); outline: none; }
 .imap-mail__inline-target, .imap-mail__reader--inline { height: 100%; }
 .imap-mail__reader--inline { border-inline-start: 0; }
-.imap-mail__reader-content { height: 100%; min-height: 0; }
-.imap-mail__reader :deep(.message-view) { height: 100%; }
+.imap-mail__reader-content:not(.conversation-reader--inline) { height: 100%; min-height: 0; }
+.imap-mail__reader :deep(.message-view:not(.message-view--conversation)) { height: 100%; }
 .imap-mail--maximized .imap-mail__reader { position: fixed; inset: 0; z-index: 45; }
 @media (max-width: 839px) {
   .imap-mail--reading:not(.imap-mail--maximized) { grid-template-columns: minmax(0, 1fr); }

@@ -1,5 +1,10 @@
+<script setup lang="ts">
+defineProps<{ conversation?: boolean }>();
+</script>
+
 <template>
-  <section class="mail-inline-reader" data-inline-mail-reader role="region" aria-label="Inline mail reader">
+  <section class="mail-inline-reader" :class="{ 'mail-inline-reader--conversation': conversation }"
+    data-inline-mail-reader role="region" aria-label="Inline mail reader">
     <slot />
   </section>
 </template>
@@ -13,4 +18,5 @@
   background: var(--panel);
   border-block-end: 1px solid var(--border);
 }
+.mail-inline-reader--conversation { height: auto; }
 </style>

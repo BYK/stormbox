@@ -799,7 +799,7 @@ onBeforeUnmount(() => {
         :messages="conversationMessages"
         :active-key="activeMessageKey"
         :inline="inPlace && activeBundle.messages.length > 1"
-        :back-label="readerBackLabel"
+        :back-label="inPlace ? 'Collapse conversation' : readerBackLabel"
         @back="backToList"
       >
         <template #actions>

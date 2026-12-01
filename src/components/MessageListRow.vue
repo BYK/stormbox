@@ -39,7 +39,7 @@ const props = withDefaults(defineProps<{
   expanded?: boolean;
   readerControls?: string;
   selectionMixed?: boolean;
-  conversationCount?: number;
+  conversationMembers?: readonly MessageRowLike[];
   stackExpanded?: boolean;
   stackControls?: string;
   stackSubject?: string;
@@ -128,15 +128,22 @@ const avatar = computed(() => senderAvatar(correspondent.value));
 const label = computed(() => correspondentLabel(props.message, props.showsRecipients));
 const dateText = computed(() => fmtDate(rowTimestamp(props.message, props.sort)));
 const preview = computed(() => [props.context, props.message.preview].filter(Boolean).join(' · '));
-const rowKind = computed(() => props.conversationCount && props.conversationCount > 1 ? 'conversation' : 'message');
-const hasStack = computed(() => inFlow.value && props.stackExpanded !== undefined && rowKind.value === 'conversation');
-const readingStack = computed(() => hasStack.value && props.expanded);
-const expandedStack = computed(() => hasStack.value && (props.stackExpanded || readingStack.value));
+const conversationCount = computed(() => props.conversationMembers?.length ?? 0);
+const rowKind = computed(() => conversationCount.value > 1 ? 'conversation' : 'message');
+const memberLabels = computed(() => [...new Set(props.conversationMembers?.map((member) =>
+  correspondentLabel(member, props.showsRecipients)))]);
+const displayLabel = computed(() => {
+  if (rowKind.value === 'message') return label.value;
+  const names = memberLabels.value;
+  return names.length > 2 ? `${names[0]} … ${names.at(-1)}` : names.join(', ');
+});
+const readingConversation = computed(() => rowKind.value === 'conversation' && props.expanded);
+const showMembers = computed(() => rowKind.value === 'conversation' && props.stackExpanded);
 const swipe = useMessageRowSwipe();
 const rowId = computed(() => `${props.domIdPrefix}${encodeURIComponent(props.message.id)}`);
 const swipeWidth = computed(() => (props.swipeActions?.reveal.length ?? 0) * SWIPE_ACTION_WIDTH);
 const swipeKey = computed(() => swipe && swipeWidth.value && !props.actionsDisabled && !props.dragging
-  && !props.expanded && !expandedStack.value && !props.tagMenuOpen ? rowId.value : undefined);
+  && !props.expanded && !showMembers.value && !props.tagMenuOpen ? rowId.value : undefined);
 const swiping = computed(() => swipeKey.value !== undefined && swipe?.activeKey.value === swipeKey.value);
 const swipeListeners = computed(() => swipe && swipeKey.value ? {
   ...swipe.handlers,
@@ -167,13 +174,12 @@ function openTags(event: MouseEvent) {
   emit('tag', trigger, event.detail > 0);
 }
 const subject = computed(() => props.message.subject || '(no subject)');
-const displaySubject = computed(() => expandedStack.value && props.stackSubject !== undefined
+const displaySubject = computed(() => rowKind.value === 'conversation' && props.stackSubject !== undefined
   ? props.stackSubject || '(no subject)' : subject.value);
 const sharedSubject = computed(() => rowKind.value === 'message' && props.stackSubject !== undefined
   && baseThreadSubject(props.message.subject) === baseThreadSubject(props.stackSubject));
-const minRowHeight = computed(() => expandedStack.value ? undefined
-  : `${sharedSubject.value ? Math.min(props.size, ROW_HEIGHT) : props.size}px`);
-const rowTitle = computed(() => expandedStack.value ? displaySubject.value : `${subject.value}, ${label.value}`);
+const minRowHeight = computed(() => `${sharedSubject.value ? Math.min(props.size, ROW_HEIGHT) : props.size}px`);
+const rowTitle = computed(() => rowKind.value === 'conversation' ? displaySubject.value : `${subject.value}, ${label.value}`);
 const rowLabel = computed(() => [
   label.value,
   subject.value,
@@ -204,12 +210,11 @@ const rowLabel = computed(() => [
       'is-dragging': dragging,
       'is-unread': isUnread,
       'is-unselectable': !selectable,
-      'msg-list__row--stack': hasStack,
       'msg-list__row--nested': nested,
       'msg-list__row--swiping': swiping,
       'msg-list__row--swipe-dragging': swiping && swipe?.dragging.value,
     }"
-    :style="[inFlow ? { minHeight: minRowHeight, '--message-stack-height': hasStack ? `${size}px` : undefined } : {
+    :style="[inFlow ? { minHeight: minRowHeight } : {
       position: 'absolute',
       top: '0px',
       left: '0px',
@@ -226,8 +231,6 @@ const rowLabel = computed(() => [
         :class="{
           'msg-list__item--with-controls': hoverActions || $slots.controls,
           'msg-list__item--in-flow': inFlow,
-          'msg-list__item--stack': hasStack,
-          'msg-list__item--stack-expanded': expandedStack,
           'msg-list__item--shared-subject': sharedSubject,
           'has-tag-menu': tagMenuOpen,
         }"
@@ -246,7 +249,7 @@ const rowLabel = computed(() => [
           :aria-expanded="expanded"
           :aria-controls="readerControls"
           :aria-label="`Open ${rowKind}: ${rowTitle}${isUnread ? ', unread' : ''}`"
-          :title="expandedStack ? `Open conversation: ${displaySubject}` : context ? preview : undefined"
+          :title="rowKind === 'conversation' ? displaySubject : context ? preview : undefined"
         />
         <div v-if="selectable" class="msg-list__state">
           <label class="msg-list__check" draggable="false" @click.stop>
@@ -262,7 +265,6 @@ const rowLabel = computed(() => [
           </label>
         </div>
         <div
-          v-if="!expandedStack"
           class="msg-list__avatar"
           :class="{ 'msg-list__avatar--unread': isUnread }"
           :style="avatar.style"
@@ -282,9 +284,20 @@ const rowLabel = computed(() => [
         </div>
         <div class="msg-list__content">
           <div class="msg-list__summary">
-            <span v-if="!expandedStack" class="msg-list__from">{{ label }}</span>
+            <span v-if="rowKind === 'conversation'" class="msg-list__from msg-list__from--conversation">
+              <span class="msg-list__from-label">{{ displayLabel }}</span>
+              <button v-if="!readingConversation && stackExpanded !== undefined"
+                type="button" class="msg-list__conversation-count" data-message-control
+                :aria-label="`${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
+                :aria-description="`${conversationCount} messages from ${memberLabels.join(', ')}`"
+                :aria-expanded="showMembers" :aria-controls="stackControls"
+                :title="`${conversationCount} messages · ${memberLabels.join(', ')}`"
+                @click.stop="emit('toggle-stack')">{{ conversationCount }}</button>
+              <span v-else class="msg-list__conversation-count">{{ conversationCount }}</span>
+            </span>
+            <span v-else class="msg-list__from">{{ label }}</span>
             <span v-if="!sharedSubject" class="msg-list__subject">{{ displaySubject }}</span>
-            <span v-if="!expandedStack" class="msg-list__icons">
+            <span class="msg-list__icons">
               <Star v-if="isFlagged" :size="13" :stroke-width="2" class="msg-list__star" />
               <Paperclip v-if="Number(message.has_attachment) === 1" :size="13" :stroke-width="1.75" class="msg-list__attach" />
               <MessageTagStack
@@ -294,9 +307,9 @@ const rowLabel = computed(() => [
                 data-row-tags
               />
             </span>
-            <span v-if="!expandedStack" class="msg-list__date">{{ dateText }}</span>
+            <span class="msg-list__date">{{ dateText }}</span>
           </div>
-          <p v-if="preview && !expandedStack" class="msg-list__preview">
+          <p v-if="preview" class="msg-list__preview">
             {{ preview }}
           </p>
         </div>
@@ -384,16 +397,6 @@ const rowLabel = computed(() => [
       <MessageRowSwipeActions v-if="swiping && swipe && swipeActions"
         :reveal-actions="swipeActions.reveal" :full-action="swipe.armed.value ? swipeActions.full : undefined"
         :dragging="swipe.dragging.value" @action="runSwipeAction" />
-      <div v-if="hasStack" class="msg-list__stack-edge" :class="{
-        'msg-list__stack-edge--expanded': expandedStack,
-        'msg-list__stack-edge--deep': (conversationCount ?? 0) > 2,
-      }">
-        <button type="button" class="msg-list__stack-toggle" data-message-control
-          :aria-label="readingStack ? 'Collapse conversation' : `${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
-          :title="readingStack ? 'Collapse conversation' : `${stackExpanded ? 'Hide' : 'Show'} conversation messages`"
-          :aria-expanded="expandedStack" :aria-controls="readingStack ? readerControls : stackControls"
-          @click.stop="readingStack ? emit('row-click', $event, openButton) : emit('toggle-stack')" />
-      </div>
       <slot name="after-row" />
     </div>
   </component>
@@ -457,10 +460,6 @@ const rowLabel = computed(() => [
 .msg-list__item--in-flow {
   min-height: inherit;
 }
-.msg-list__row--stack {
-  position: relative;
-  padding-block-start: 10px;
-}
 .msg-list__row--nested { margin-inline-start: 14px; border-inline-start: 1px solid var(--border); }
 [data-message-row-swipe] > .msg-list__row-content > .msg-list__item {
   transition: background .06s ease, translate 150ms ease-out;
@@ -470,7 +469,6 @@ const rowLabel = computed(() => [
   position: relative;
   overflow-x: clip;
 }
-.msg-list__row--swiping.msg-list__row--stack { --swipe-card-inset: 10px; }
 .msg-list__row--swiping > .msg-list__row-content > .msg-list__item {
   z-index: 1;
   translate: calc(-1 * var(--swipe-offset));
@@ -482,62 +480,6 @@ const rowLabel = computed(() => [
 @media (prefers-reduced-motion: reduce) {
   [data-message-row-swipe] > .msg-list__row-content > .msg-list__item { transition: none; }
 }
-.msg-list__item.msg-list__item--stack {
-  min-height: calc(var(--message-stack-height) - 10px);
-  width: auto;
-  margin-inline: 6px;
-  padding: calc(var(--row-padding-block) - 2px) calc(var(--row-padding-end) - 7px)
-    max(0px, calc(var(--row-padding-block) - 8px)) calc(var(--row-padding-start) - 7px);
-  border: 1px solid var(--control-border);
-  border-radius: 7px;
-}
-.msg-list__item--stack .msg-list__open { border-radius: inherit; }
-.msg-list__stack-edge {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 10px;
-  pointer-events: none;
-}
-.msg-list__stack-edge:not(.msg-list__stack-edge--expanded)::before,
-.msg-list__stack-edge--deep:not(.msg-list__stack-edge--expanded)::after {
-  content: '';
-  position: absolute;
-  inset: 5px 12px auto;
-  height: 5px;
-  border: 1px solid var(--control-border);
-  border-bottom: 0;
-  border-radius: 6px 6px 0 0;
-  background: var(--panel2);
-  pointer-events: none;
-}
-.msg-list__stack-edge--deep:not(.msg-list__stack-edge--expanded)::after {
-  inset: 1px 19px auto;
-  height: 4px;
-}
-.msg-list__stack-toggle {
-  position: absolute;
-  z-index: 1;
-  inset: 0 0 auto;
-  width: 48px;
-  height: 24px;
-  margin-inline: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-  pointer-events: auto;
-}
-.msg-list__stack-toggle::before {
-  content: '';
-  position: absolute;
-  inset: 3px 15px auto;
-  height: 3px;
-  border-radius: 3px;
-  background: var(--muted);
-}
-.msg-list__stack-toggle:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.msg-list__stack-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .msg-list__scroller:focus-visible .is-cursor .msg-list__item::after,
 .msg-list__item:has(> .msg-list__open:focus-visible)::after {
   content: '';
@@ -591,9 +533,6 @@ const rowLabel = computed(() => [
   border-radius: 6px;
   background: inherit;
 }
-.msg-list__item--stack > .msg-list__row-controls {
-  inset-inline-end: calc(var(--row-padding-end) - 7px);
-}
 .msg-list__row-controls::before {
   content: '';
   position: absolute;
@@ -610,8 +549,8 @@ const rowLabel = computed(() => [
 .msg-list__item:has(.msg-list__preview) > .msg-list__row-controls {
   inset-block-start: calc(50% - 10px);
 }
-.msg-list--card .msg-list__item:has(.msg-list__preview) > .msg-list__row-controls {
-  inset-block-start: var(--row-padding-block);
+.msg-list--card .msg-list__item > .msg-list__row-controls {
+  inset-block: auto 2px;
   translate: none;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -627,6 +566,10 @@ const rowLabel = computed(() => [
   .msg-list__item--with-controls:is(:hover, :focus-within, .has-tag-menu, :has(details[open]))
     .msg-list__summary :is(.msg-list__icons, .msg-list__date) {
     visibility: hidden;
+  }
+  .msg-list--card .msg-list__item--with-controls:is(:hover, :focus-within, .has-tag-menu, :has(details[open]))
+    .msg-list__summary :is(.msg-list__icons, .msg-list__date) {
+    visibility: visible;
   }
 }
 .msg-list__actions {
@@ -657,14 +600,7 @@ const rowLabel = computed(() => [
 @media (max-width: 639px) and (pointer: coarse) {
   /* Leave both edges available for the browser and the mobile column scroller. */
   [data-message-row-swipe] > .msg-list__row-content > .msg-list__item > .msg-list__open { clip-path: inset(0 24px); }
-  .msg-list--card .msg-list__item--stack:not(.msg-list__item--stack-expanded) {
-    min-height: var(--message-stack-height);
-  }
-  .msg-list--card .msg-list__item:not(.msg-list__item--stack-expanded) > .msg-list__row-controls {
-    inset-block: auto 2px;
-    translate: none;
-    --row-touch-action-height: 28px;
-  }
+  .msg-list--card .msg-list__row-controls { --row-touch-action-height: 28px; }
   .msg-list__action { min-width: 44px; height: var(--row-touch-action-height, 44px); }
   .msg-list__action:not(.msg-list__action--star) {
     display: none;
@@ -767,10 +703,37 @@ const rowLabel = computed(() => [
   min-width: 0;
   font-size: 13px;
   color: var(--text);
+}
+.msg-list__from--conversation { display: flex; align-items: baseline; gap: 5px; }
+.msg-list__from:not(.msg-list__from--conversation),
+.msg-list__from-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.msg-list__conversation-count {
+  position: relative;
+  flex: none;
+  min-width: 20px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--control-hover-bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+button.msg-list__conversation-count { cursor: pointer; pointer-events: auto; }
+button.msg-list__conversation-count::before {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+button.msg-list__conversation-count:hover,
+.msg-list__conversation-count[aria-expanded="true"] { background: var(--rowActive); color: var(--text); }
+.msg-list__conversation-count:focus-visible { outline: 2px solid var(--accent); }
 .msg-list__date {
   grid-area: date;
   font-size: 11px;
@@ -859,29 +822,6 @@ const rowLabel = computed(() => [
 .msg-list--card .msg-list__item--shared-subject { align-items: center; }
 .msg-list--card .msg-list__item--shared-subject .msg-list__from { grid-column-end: from-end; }
 .msg-list--card .msg-list__item--shared-subject .msg-list__summary { row-gap: 0; }
-
-/* The expanded stack keeps its group controls above the individual messages. */
-.msg-list__item.msg-list__item--stack-expanded {
-  min-height: 36px;
-  grid-template-columns: 34px minmax(0, 1fr);
-  align-items: center;
-  padding-block: 0;
-}
-.msg-list__item--stack-expanded .msg-list__check { opacity: 1; }
-.msg-list__item.msg-list__item--stack-expanded .msg-list__summary {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: 'subject';
-  align-items: center;
-  row-gap: 0;
-}
-.msg-list__item--stack-expanded .msg-list__subject {
-  display: -webkit-box;
-  margin-block: 4px;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 
 @media (max-width: 639px) {
   .msg-list__check {

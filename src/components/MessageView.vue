@@ -1184,8 +1184,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
       </div>
       <div ref="bodyScrollEl" class="message-view__body" tabindex="0" aria-label="Message body">
         <section class="message-view__details" aria-label="Message header">
-          <div v-if="!inConversation || (conversationSubject != null && baseThreadSubject(viewMessage.subject) !== baseThreadSubject(conversationSubject))"
-            class="message-view__title">
+          <div v-if="!inConversation" class="message-view__title">
             <h2>{{ viewMessage.subject || '(no subject)' }}</h2>
           </div>
           <div class="message-view__identity">
@@ -1202,6 +1201,8 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
             <span v-if="displayedDate" class="message-view__date" :title="fmtDate(displayedDate)">{{ readerDate(displayedDate) }}</span>
             <div v-if="inConversation" ref="inlineToolbarTarget" class="message-view__inline-toolbar" />
           </div>
+          <p v-if="inConversation && conversationSubject != null && baseThreadSubject(viewMessage.subject) !== baseThreadSubject(conversationSubject)"
+            class="message-view__changed-subject">{{ viewMessage.subject || '(no subject)' }}</p>
           <dl v-show="headerExpanded" :id="metadataId" class="message-view__metadata" aria-label="Message details">
             <div class="message-view__metadata-row">
               <dt>From</dt>
@@ -1310,7 +1311,11 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   --message-html-edge-inset: 8px;
   --message-toolbar-edge-inset: 12px;
 }
-.message-view--conversation { height: auto; border-radius: inherit; }
+.message-view--conversation { height: auto; }
+.message-view--conversation .message-view__article {
+  --message-content-inset: var(--conversation-text-inset, 64px);
+  --message-content-trailing-inset: var(--conversation-gutter, 18px);
+}
 .message-view--conversation .message-view__body { overflow: clip; }
 .message-view__menu-item { grid-template-columns: minmax(0, 1fr); }
 .message-view__quick-reply { margin: 12px var(--message-content-trailing-inset) 14px var(--message-content-inset); }
@@ -1363,8 +1368,24 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
   border-bottom: 1px solid var(--border-soft);
 }
 .message-view__identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.message-view--conversation .message-view__details { padding-block: 9px; border-bottom: 0; }
-.message-view--conversation .message-view__identity { gap: 8px; padding-inline-end: 40px; }
+.message-view--conversation .message-view__details {
+  padding-block: 11px 6px;
+  padding-inline-start: var(--conversation-gutter, 18px);
+  border-bottom: 0;
+}
+.message-view--conversation .message-view__identity {
+  gap: var(--conversation-avatar-gap, 10px);
+  padding-inline-end: 40px;
+}
+.message-view--conversation :is(.message-view__metadata, .message-view__tags, .message-view__changed-subject) {
+  margin-inline-start: calc(36px + var(--conversation-avatar-gap, 10px));
+}
+.message-view__changed-subject {
+  margin-block: 5px 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .message-view__inline-toolbar { flex: none; }
 .message-view__inline-toolbar .message-view__header {
   min-height: 0;
@@ -1386,9 +1407,17 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
     display: grid;
   }
 }
-@container message-reader (max-width: 350px) {
-  .message-view--conversation .message-view__date { display: none; }
+@container message-reader (max-width: 400px) {
+  .message-view--conversation .message-view__identity {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .message-view--conversation .message-view__identity :deep(.message-reader-avatar) { grid-row: span 2; }
+  .message-view--conversation .message-view__date { grid-area: 2 / 2; }
+  .message-view__inline-toolbar { grid-area: 1 / 3 / span 2; }
 }
+
 .message-view__participants { flex: 1; min-width: 0; }
 .message-view__sender,
 .message-view__details-toggle span {

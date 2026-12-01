@@ -86,24 +86,25 @@ describe('AttentionInbox', () => {
     const wrapper = mount(AttentionInbox, { attachTo: document.body, props: { bundles: [request] } });
 
     const head = wrapper.get('[aria-label^="Open conversation"]');
-    expect(head.attributes('aria-label')).toContain('Progress update');
+    expect(head.attributes('aria-label')).toContain('Review these changes');
     await head.trigger('click');
-    const expand = wrapper.get('.msg-list__stack-toggle');
+    const expand = wrapper.get('.msg-list__conversation-count');
     const members = wrapper.get('[aria-label="Messages in bundle"]');
     expect(expand.attributes('aria-label')).toBe('Show conversation messages');
-    expect(expand.text()).toBe('');
-    expect(head.element.closest('.msg-list__item--stack')?.nextElementSibling).toBe(expand.element.parentElement);
-    expect(expand.element.parentElement?.nextElementSibling).toBe(members.element);
+    expect(expand.text()).toBe('3');
+    const row = head.element.closest('.msg-list__item');
+    expect(expand.element.closest('.msg-list__item')).toBe(row);
+    expect(row?.nextElementSibling).toBe(members.element);
     expect(expand.attributes('aria-controls')).toBe(members.attributes('id'));
     expect(members.isVisible()).toBe(false);
     await expand.trigger('click');
     expect(expand.attributes('aria-expanded')).toBe('true');
     expect(expand.attributes('aria-label')).toBe('Hide conversation messages');
-    expect(expand.text()).toBe('');
+    expect(expand.text()).toBe('3');
     expect(members.isVisible()).toBe(true);
     expect(wrapper.findAll('.msg-list__subject').map((subject) => subject.text()))
       .toEqual(['Review these changes', 'Progress update']);
-    expect(head.element.closest('.msg-list__item')?.querySelector('.msg-list__from, .msg-list__date, .msg-list__preview')).toBeNull();
+    expect(row?.querySelector('.msg-list__from-label')?.textContent).toBeTruthy();
     const [older, repeated, child] = members.findAll('[aria-label^="Open message"]');
     expect(older.attributes('aria-label')).toContain('Review these changes');
     expect(repeated.attributes('aria-label')).toContain('RE: Review these changes');
@@ -183,7 +184,7 @@ describe('AttentionInbox', () => {
     expect(head.get('[aria-label="Unstar"]').attributes('aria-checked')).toBe('true');
     const markRead = head.findAll('button').find((button) => button.text() === 'Mark as read')!;
     await markRead.trigger('click');
-    await wrapper.get('.msg-list__stack-toggle').trigger('click');
+    await wrapper.get('.msg-list__conversation-count').trigger('click');
     const child = wrapper.get('[aria-label="Messages in bundle"] li:has([aria-label^="Open message: Please review"])');
     await child.get('[aria-label="Star"]').trigger('click');
 

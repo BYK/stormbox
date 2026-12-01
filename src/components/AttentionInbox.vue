@@ -413,7 +413,7 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
           class="attention-inbox__bundle"
           :swipe-actions="canSwipe(bundle) ? attentionSwipe : undefined"
           :message="bundleRow(bundle)"
-          :conversation-count="bundle.messages.length"
+          :conversation-members="bundle.messages.length > 1 ? chronologicalItems(bundle).map(({ message }) => rowFor(message)) : undefined"
           :stack-expanded="expandedBundles.has(bundle.id)"
           :stack-subject="stackSubjects.get(bundle.id)"
           :stack-controls="detailId(bundle)"
@@ -450,7 +450,8 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
             />
           </template>
           <template #after-row>
-            <InlineMailReader v-if="inlineKey === bundleKey(bundle)" :id="inlinePanelId(bundleKey(bundle))">
+            <InlineMailReader v-if="inlineKey === bundleKey(bundle)" :id="inlinePanelId(bundleKey(bundle))"
+              :conversation="bundle.messages.length > 1">
               <div
                 :ref="(element) => setInlineTarget(bundleKey(bundle), element)"
                 class="attention-inbox__reader-host"

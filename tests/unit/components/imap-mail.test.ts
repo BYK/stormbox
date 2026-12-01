@@ -235,19 +235,20 @@ it('treats a Unified Inbox conversation as one unit while sync is pending', asyn
       { id: 24, name: 'Trash', role: 'trash', account_id: 1, may_add_items: 1 },
     ] as FolderRow[];
     await wrapper.setProps({ search: 'first sender' });
-    const headCheckbox = wrapper.get<HTMLInputElement>('input[aria-label^="Select conversation: Re: Planning"]');
+    const headCheckbox = wrapper.get<HTMLInputElement>('input[aria-label^="Select conversation: Planning"]');
     await headCheckbox.trigger('click');
     expect(wrapper.get('.msg-list__header').text()).toContain('3 selected');
-    const pill = wrapper.get('.msg-list__stack-toggle');
+    const pill = wrapper.get('.msg-list__conversation-count');
     expect(pill.attributes('aria-label')).toBe('Show conversation messages');
-    expect(pill.element.parentElement?.previousElementSibling?.classList.contains('msg-list__item--stack')).toBe(true);
+    expect(pill.text()).toBe('3');
+    expect(pill.element.parentElement?.querySelector('.msg-list__from-label')?.textContent).toBe('Earlier sender … Reply sender');
     await pill.trigger('click');
     expect(wrapper.findAll('.imap-mail__rows > li')).toHaveLength(4);
-    expect(wrapper.findAll('.msg-list__item--stack')).toHaveLength(1);
-    expect(pill.element.parentElement?.classList.contains('msg-list__stack-edge--expanded')).toBe(true);
+    expect(wrapper.findAll('.msg-list__conversation-count')).toHaveLength(1);
+    expect(pill.attributes('aria-expanded')).toBe('true');
     expect(wrapper.findAll('.imap-mail__rows .msg-list__subject').map((subject) => subject.text())).toEqual(['Planning']);
     expect(wrapper.findAll('.imap-mail__rows .msg-list__from').map((sender) => sender.text()))
-      .toEqual(['Earlier sender', 'First sender', 'Reply sender']);
+      .toEqual(['Earlier sender … Reply sender3', 'Earlier sender', 'First sender', 'Reply sender']);
     const newest = wrapper.get<HTMLInputElement>('input[aria-label^="Select message: Re: Planning"]');
     await newest.trigger('click');
     expect(headCheckbox.element.indeterminate).toBe(true);
