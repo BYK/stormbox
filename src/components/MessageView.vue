@@ -989,6 +989,12 @@ function readerShortcut(action: ShortcutAction | undefined) {
   }
 }
 
+const responseActions = [
+  { label: 'Forward', icon: forwardIcon, shortcut: 'forward', size: 'secondary', run: forward, inlineKind: undefined },
+  { label: 'Reply', icon: replyIcon, shortcut: 'reply', size: 'thread-narrow', run: reply, inlineKind: 'reply' },
+  { label: 'Reply All', icon: replyAllIcon, shortcut: 'replyAll', size: 'secondary', run: replyAll, inlineKind: 'reply-all' },
+] as const;
+
 const overflowActions = computed(() => [
   ...(!isPendingScheduled.value ? [
     { label: tagStackLabel.value, run: () => toggleTagMenu(overflowTrigger()), size: 'compact', hidden: !canTagMessage.value, disabled: actionsDisabled.value },
@@ -997,9 +1003,7 @@ const overflowActions = computed(() => [
     { label: 'Mark as junk', run: junk, size: 'secondary', hidden: !canJunk.value, disabled: actionsDisabled.value },
     { label: 'Not Junk — whitelist sender and move to Inbox', run: whitelistSender, size: 'secondary', hidden: !canWhitelistInJunk.value, disabled: whitelisting.value },
     { label: 'Delete', run: destroy, size: 'thread-narrow', hidden: !canDelete.value, disabled: actionsDisabled.value },
-    { label: 'Reply', run: reply, size: 'thread-narrow', disabled: !canRespond.value },
-    { label: 'Reply all', run: replyAll, size: 'secondary', disabled: !canRespond.value },
-    { label: 'Forward', run: forward, size: 'secondary', disabled: !canRespond.value },
+    ...responseActions.map(({ label, run, size }) => ({ label, run, size, disabled: !canRespond.value })),
   ] : []),
   { label: 'Print email', run: printOpenMessage, size: 'secondary', disabled: !canPrint.value },
   { label: `View this message in ${forceLightBody.value ? 'dark' : 'light'} mode`, run: toggleBodyLightMode, size: 'secondary', hidden: !canForceLightBody.value },
@@ -1109,14 +1113,10 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
           <AppIconButton v-if="canDelete" class="message-view__action" data-toolbar-size="thread-narrow" danger :disabled="actionsDisabled" @click="destroy" :title="actionTitle('Delete', 'delete')" aria-label="Delete">
             <Trash2 class="message-view__toolbar-icon" :size="18" :stroke-width="1.65" />
           </AppIconButton>
-          <AppIconButton class="message-view__action" data-toolbar-size="thread-narrow" :disabled="!canRespond" @click="reply" :title="actionTitle('Reply', 'reply')" aria-label="Reply">
-            <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="replyIcon" />
-          </AppIconButton>
-          <AppIconButton class="message-view__action" data-toolbar-size="secondary" :disabled="!canRespond" @click="replyAll" :title="actionTitle('Reply All', 'replyAll')" aria-label="Reply All">
-            <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="replyAllIcon" />
-          </AppIconButton>
-          <AppIconButton class="message-view__action" data-toolbar-size="secondary" :disabled="!canRespond" @click="forward" :title="actionTitle('Forward', 'forward')" aria-label="Forward">
-            <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="forwardIcon" />
+          <AppIconButton v-for="action in responseActions" :key="action.shortcut" class="message-view__action"
+            :data-toolbar-size="action.size" :disabled="!canRespond" :title="actionTitle(action.label, action.shortcut)"
+            :aria-label="action.label" @click="action.run">
+            <span class="message-view__toolbar-icon message-view__toolbar-icon--shape" aria-hidden="true" v-html="action.icon" />
           </AppIconButton>
         </template>
         <div class="message-view__view-actions" data-toolbar-size="secondary">
@@ -1258,17 +1258,13 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
         <div v-if="canRespond && bodyLoaded && !isPendingScheduled && !message?.is_draft"
           :key="viewMessageId" class="message-view__quick-reply">
           <div v-show="!inlineReplyOpen" class="message-view__quick-reply-actions">
-            <AppButton variant="outline" aria-label="Quick reply" @click="quickReply('reply', $event)">
-              <template #iconLeft><span class="message-view__toolbar-icon" aria-hidden="true" v-html="replyIcon" /></template>
-              Reply
-            </AppButton>
-            <AppButton variant="outline" aria-label="Quick reply all" @click="quickReply('reply-all', $event)">
-              <template #iconLeft><span class="message-view__toolbar-icon" aria-hidden="true" v-html="replyAllIcon" /></template>
-              Reply all
-            </AppButton>
-            <AppButton variant="outline" @click="forward">
-              <template #iconLeft><span class="message-view__toolbar-icon" aria-hidden="true" v-html="forwardIcon" /></template>
-              Forward
+            <AppButton v-for="action in responseActions" :key="action.shortcut" variant="outline"
+              :aria-label="action.inlineKind ? `Quick ${action.label.toLowerCase()}` : undefined"
+              @click="action.inlineKind ? quickReply(action.inlineKind, $event) : action.run()">
+              <template #iconLeft>
+                <span class="message-view__toolbar-icon--shape" aria-hidden="true" v-html="action.icon" />
+              </template>
+              {{ action.label }}
             </AppButton>
           </div>
           <div ref="inlineReplyTarget" />
@@ -1320,14 +1316,9 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
 .message-view__quick-reply { margin: 12px var(--message-content-trailing-inset) 14px var(--message-content-inset); }
 .message-view__quick-reply-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .message-view__quick-reply-actions :deep(.app-button.outline) {
-  border-color: var(--control-border);
-  border-radius: 8px;
-  color: var(--text);
+  color: color-mix(in srgb, var(--accent) 82%, var(--text));
 }
-.message-view__quick-reply-actions :deep(.app-button.outline:hover:not(:disabled)) {
-  border-color: var(--control-border);
-  background: var(--control-hover-bg);
-}
+.message-view__quick-reply-actions .message-view__toolbar-icon--shape { width: 16px; height: 16px; }
 .message-view__empty {
   display: grid;
   flex: 1 1 auto;

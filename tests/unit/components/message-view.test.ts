@@ -104,7 +104,7 @@ describe('MessageView with a sparse messages array', () => {
 
     try {
       expect(reader.findAll('.message-view__quick-reply-actions button').map((button) => button.text()))
-        .toEqual(['Reply', 'Reply all', 'Forward']);
+        .toEqual(['Forward', 'Reply', 'Reply All']);
       await reader.get('[aria-label="Quick reply all"]').trigger('click');
       await flushPromises();
       const inline = reader.get('.compose-dialog--inline');
@@ -223,23 +223,23 @@ describe('MessageView with a sparse messages array', () => {
       'Archive (A)',
       'Junk',
       'Delete (Del)',
+      'Forward (F)',
       'Reply (R)',
       'Reply All (Shift+R)',
-      'Forward (F)',
       'Print email',
       'Maximize message view',
     ]);
     expect(
       actions.map((button) => button.attributes('aria-label')),
-    ).toEqual(['Back', 'Tag', 'Star', 'Mark as read', 'Archive', 'Mark as junk', 'Delete', 'Reply', 'Reply All', 'Forward', 'Print email', 'Maximize message view']);
+    ).toEqual(['Back', 'Tag', 'Star', 'Mark as read', 'Archive', 'Mark as junk', 'Delete', 'Forward', 'Reply', 'Reply All', 'Print email', 'Maximize message view']);
 
     useSettingsStore().settings = { shortcutScheme: 'thunderbird' };
     await nextTick();
     expect(actions[1].attributes('title')).toBe('Tag');
     expect(actions.slice(7).map((button) => button.attributes('title'))).toEqual([
+      'Forward (Ctrl+L)',
       'Reply (Ctrl+R)',
       'Reply All (Ctrl+Shift+R)',
-      'Forward (Ctrl+L)',
       'Print email',
       'Maximize message view',
     ]);

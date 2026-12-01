@@ -133,14 +133,12 @@ watch(() => props.activeKey, async (key) => {
 .conversation-reader {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  justify-items: center;
   height: 100%;
   min-width: 0;
   min-height: 0;
   container: conversation-reader / inline-size;
   background: var(--panel);
   color: var(--text);
-  --conversation-max-width: 76rem;
   --conversation-gutter: 18px;
   --conversation-avatar-gap: 10px;
   --conversation-text-inset: calc(var(--conversation-gutter) + 36px + var(--conversation-avatar-gap));
@@ -150,7 +148,7 @@ watch(() => props.activeKey, async (key) => {
   height: auto;
   max-height: var(--inline-reader-height, 65cqh);
 }
-.conversation-reader__header { width: min(100%, var(--conversation-max-width)); min-width: 0; }
+.conversation-reader__header { min-width: 0; }
 .conversation-reader__toolbar {
   display: flex;
   align-items: center;
@@ -180,7 +178,7 @@ watch(() => props.activeKey, async (key) => {
   isolation: isolate;
   overscroll-behavior-y: contain;
   min-height: 0;
-  width: min(100%, var(--conversation-max-width));
+  min-width: 0;
 }
 
 .conversation-reader__stack {
