@@ -177,7 +177,9 @@ function isBatchResponse(item: unknown): item is BatchResponse {
     && Number.isInteger(item.status) && item.status >= 200 && item.status <= 599 && Object.hasOwn(item, 'body'));
 }
 
-async function readBatchStream(body: ReadableStream<Uint8Array>, size: number, report: (item: BatchResponse, index: number) => void) {
+async function readBatchStream(body: ReadableStream<Uint8Array>, size: number,
+  report: (item: BatchResponse, index: number) => void, rejectMissing: (index: number, error: unknown) => void,
+) {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
   const received = new Set<number>();
   let partial = '';
@@ -193,14 +195,16 @@ async function readBatchStream(body: ReadableStream<Uint8Array>, size: number, r
           || item.index < 0 || item.index >= size || received.has(item.index)) {
           throw new Error('The mail relay returned an invalid batch response.');
         }
-        received.add(item.index);
         report(item, item.index);
+        received.add(item.index);
       }
     }
     if (partial || received.size !== size) throw new Error('The mail relay did not finish the batch response.');
   } catch (error) {
     void reader.cancel().catch(() => {});
-    throw error;
+    for (let index = 0; index < size; index += 1) {
+      if (!received.has(index)) rejectMissing(index, error);
+    }
   } finally {
     reader.releaseLock();
   }
@@ -430,7 +434,7 @@ export class AttentionRelay {
       else item.reject(this.relayError(status, code));
     };
     if (response.headers.get('Content-Type')?.split(';', 1)[0] === BATCH_STREAM_TYPE && response.body) {
-      await readBatchStream(response.body, items.length, report);
+      await readBatchStream(response.body, items.length, report, (index, error) => items[index].reject(error));
       return;
     }
     const result = await response.json() as { responses?: unknown } | null;

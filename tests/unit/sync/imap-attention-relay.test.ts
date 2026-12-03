@@ -168,6 +168,22 @@ describe('IMAP relay batch client', () => {
     await firstCheck;
   });
 
+  it('keeps a direct body fallback in flight if another stream result is missing', async () => {
+    const fallback = Promise.withResolvers<Response>();
+    const fetcher = vi.fn<typeof fetch>(async (url) => url === bodyPath(1)
+      ? fallback.promise
+      : new Response('{"index":0,"status":413,"body":{"error":"batch_body_limit"}}\n', {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      }));
+    const relay = new AttentionRelay(fetcher);
+    const first = relay.body(location(1));
+    const firstCheck = expect(first).resolves.toMatchObject({ text: 'from the fallback' });
+    await expect(relay.body(location(2))).rejects.toThrow('did not finish the batch response');
+    fallback.resolve(Response.json({ text: 'from the fallback' }));
+    await firstCheck;
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${root}/batch`, bodyPath(1)]);
+  });
+
   it('does not queue foreground body reads or another account behind automatic prefetch', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
