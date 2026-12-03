@@ -339,7 +339,6 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       read.phase = 'queued';
       const downloaded = await relay.body(location, read.background, (mode) => { read.phase = mode; });
       body = { ...downloaded, text: downloaded.text.slice(0, BODY_CHARACTERS), html: downloaded.html ?? '' };
-      if (refreshAttachments) body.attachments ??= [];
     } catch (cause) {
       if (cached && !read.background) return cached;
       throw cause;
@@ -1141,7 +1140,9 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       }),
     [DB_RPC.ATTENTION_BODY]: async ({ ownerId, location, cachedOnly = false, refreshAttachments = false }) =>
       readBody(ownerId, location, { cachedOnly, refreshAttachments }),
-    [DB_RPC.IMAP_DOWNLOAD_ATTACHMENT]: async ({ ownerId, location, part, type, maxBytes, truncateAtMaxBytes }, { signal }: RpcHandlerContext = {}) => {
+    [DB_RPC.IMAP_DOWNLOAD_ATTACHMENT]: async ({ ownerId, location, part, type, maxBytes, truncateAtMaxBytes }: {
+      ownerId: number; location: ImapMessageLocation; part: string; type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean;
+    }, { signal }: RpcHandlerContext = {}) => {
       await requirePairing(ownerId);
       return relay.attachment(location, part, { type, maxBytes, truncateAtMaxBytes, signal });
     },

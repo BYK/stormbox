@@ -609,6 +609,8 @@ describe('Attention cache', () => {
     server.online = false;
     expect(await handlers[DB_RPC.ATTENTION_BODY]({ ...args, cachedOnly: true })).toEqual(base);
     server.online = true;
+    expect(await handlers[DB_RPC.ATTENTION_BODY]({ ...args, refreshAttachments: true })).toEqual(base);
+    expect(await handlers[DB_RPC.ATTENTION_BODY]({ ...args, cachedOnly: true })).toEqual(base);
     server.workBodyAttachments = true;
     const enhanced = await handlers[DB_RPC.ATTENTION_BODY]({ ...args, refreshAttachments: true });
     expect(enhanced).toMatchObject({ ...base, attachments: [{ part_id: '2', name: 'letter.pdf', mime_type: 'application/pdf' }] });

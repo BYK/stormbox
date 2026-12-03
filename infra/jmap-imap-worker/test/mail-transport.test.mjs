@@ -94,6 +94,11 @@ const mimeStructure = [
   '("IMAGE" "PNG" NIL "<logo@example.test>" NIL "BASE64" 8 NIL ("INLINE" NIL))',
   '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 8 NIL ("ATTACHMENT" ("FILENAME" "letter.pdf"))) "MIXED"',
 ].join('');
+const multipartAttachment = '--nested\r\nContent-Type: text/plain\r\n\r\nContained text\r\n--nested--\r\n';
+const multipartAttachmentStructure = [
+  '("TEXT" "PLAIN" NIL NIL NIL "7BIT" 5 1)',
+  '(("TEXT" "PLAIN" NIL NIL NIL "7BIT" 14 1) "MIXED" ("BOUNDARY" "nested") ("ATTACHMENT" ("FILENAME" "nested.mime"))) "MIXED"',
+].join('');
 
 function makeImapSocket({
   mailboxSize = 1, trash = false, junk = false, archive = true, supportsMove = true, oauth = false, gmail = false,
@@ -213,9 +218,17 @@ function makeImapSocket({
           if (requested && !requested.includes(uid)) continue;
           if (/BODY\.PEEK\[\]<0\./i.test(command)) {
             write(`* 1 FETCH (UID ${uid} BODY[]<0> {${encoder.encode(sample).byteLength}}\r\n${sample})\r\n`);
-          } else if (mime && /BODY\.PEEK\[\d/i.test(command)) {
-            const parts = [...command.matchAll(/BODY\.PEEK\[([\d.]+(?:MIME)?)\]<0\.\d+>/gi)].map(([, key]) => {
-              const content = mimeParts[key.toUpperCase()];
+          } else if (mime && /BODY\.PEEK\[(?:\d|HEADER\]|TEXT\])/i.test(command)) {
+            const parts = [...command.matchAll(/BODY\.PEEK\[([\d.]+(?:MIME)?|HEADER|TEXT)\]<0\.\d+>/gi)].map(([, key]) => {
+              const content = mime === 'single'
+                ? { HEADER: mimeParts['3.MIME'], TEXT: mimeParts['3'] }[key.toUpperCase()]
+                : mime === 'container'
+                  ? {
+                    '2.MIME': 'Content-Type: multipart/mixed; boundary=nested\r\nContent-Disposition: attachment; filename="nested.mime"\r\n',
+                    '2': multipartAttachment,
+                  }[key.toUpperCase()]
+                  : mimeParts[key.toUpperCase()];
+              assert.notEqual(content, undefined, `Unexpected MIME section ${key}`);
               return `BODY[${key}]<0> {${encoder.encode(content).byteLength}}\r\n${content}`;
             });
             write(`* 1 FETCH (UID ${uid} ${parts.join(' ')})\r\n`);
@@ -225,7 +238,9 @@ function makeImapSocket({
             const to = '((NIL NIL "me" "example.test"))';
             const envelope = `(${date} "A test message" ${from} NIL NIL ${to} NIL NIL "<first@example.test>" "<reply@example.test>")`;
             const gmailLabels = /X-GM-LABELS/.test(command) ? ` X-GM-LABELS (${[...labels].map((label) => JSON.stringify(label)).join(' ')})` : '';
-            const structure = mime && /BODYSTRUCTURE/.test(command) ? ` BODYSTRUCTURE (${mimeStructure})` : '';
+            const parts = mime === 'single' ? '"APPLICATION" "PDF" NIL NIL NIL "BASE64" 8 NIL ("ATTACHMENT" ("FILENAME" "letter.pdf"))'
+              : mime === 'container' ? multipartAttachmentStructure : mimeStructure;
+            const structure = mime && /BODYSTRUCTURE/.test(command) ? ` BODYSTRUCTURE (${parts})` : '';
             const size = mime ? 10 * 1024 * 1024 : encoder.encode(sample).byteLength;
             write(`* 1 FETCH (UID ${uid} FLAGS (${[...currentFlags].join(' ')}) INTERNALDATE "20-Nov-2026 00:00:00 +0000" RFC822.SIZE ${size} ENVELOPE ${envelope}${gmailLabels}${structure})\r\n`);
           }
@@ -480,6 +495,25 @@ test('reads MIME alternatives without downloading file attachments and fetches o
   assert.equal(new TextDecoder().decode(file.content), 'lazy');
   assert.equal(fixture.calls.filter((line) => /BODY\.PEEK\[3\]/i.test(line)).length, 1);
   assert.equal(fixture.calls.some((line) => /BODY\.PEEK\[2\]/i.test(line)), false);
+});
+
+test('downloads a single-part attachment using the root headers and text section', async () => {
+  const fixture = makeImapSocket({ mime: 'single' });
+  const transport = createMailTransport(fixture.connect);
+  const body = await transport.readMessage(account, 'INBOX', '7', 44);
+  assert.equal(body.text, '');
+  assert.equal(body.html, '');
+  assert.equal(body.attachments[0].partId, '1');
+  const file = await transport.readMessageAttachment(account, 'INBOX', '7', 44, '1');
+  assert.equal(new TextDecoder().decode(file.content), 'lazy');
+  assert.equal(fixture.calls.filter((line) => /BODY\.PEEK\[HEADER\].*BODY\.PEEK\[TEXT\]/i.test(line)).length, 1);
+});
+
+test('downloads an attached multipart container without extracting one of its children', async () => {
+  const fixture = makeImapSocket({ mime: 'container' });
+  const transport = createMailTransport(fixture.connect);
+  const file = await transport.readMessageAttachment(account, 'INBOX', '7', 44, '2');
+  assert.equal(new TextDecoder().decode(file.content), multipartAttachment);
 });
 
 test('reports a body while the next body is still waiting on IMAP', { timeout: 3000 }, async () => {

@@ -340,11 +340,13 @@ export class AttentionRelay {
   async attachment(location: ImapMessageLocation, part: string, {
     type = 'application/octet-stream', maxBytes, truncateAtMaxBytes, signal,
   }: { type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean; signal?: AbortSignal } = {}) {
-    const response = await this.request(messagePath(location, `/attachments/${encodeURIComponent(part)}`), { signal });
+    const tooLarge = () => Object.assign(new Error('This attachment exceeds the download limit.'), { type: 'tooLarge' });
+    const response = await this.request(messagePath(location, `/attachments/${encodeURIComponent(part)}`), { signal }).catch((error) => {
+      if (error instanceof AttentionRelayError && error.code === 'message_too_large') throw tooLarge();
+      throw error;
+    });
     const blob = await response.blob();
-    if (maxBytes != null && !truncateAtMaxBytes && blob.size > maxBytes) {
-      throw Object.assign(new Error('This attachment exceeds the download limit.'), { type: 'tooLarge' });
-    }
+    if (maxBytes != null && !truncateAtMaxBytes && blob.size > maxBytes) throw tooLarge();
     return blob.slice(0, maxBytes, type);
   }
 

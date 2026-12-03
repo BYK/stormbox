@@ -215,7 +215,8 @@ function mimeSource(headers: Buffer, content: Buffer, additionalHeaders = '') {
 }
 
 function fetchPartQueries(part: string, size: number): NonNullable<FetchQueryObject['bodyParts']> {
-  return [{ key: `${part}.mime`, start: 0, maxLength: MAX_MIME_HEADERS + 1 }, { key: part, start: 0, maxLength: size + 1 }];
+  const header = part === 'text' ? 'header' : `${part}.mime`;
+  return [{ key: header, start: 0, maxLength: MAX_MIME_HEADERS + 1 }, { key: part, start: 0, maxLength: size + 1 }];
 }
 
 function messageTagState(message: FetchMessageObject) {
@@ -590,15 +591,19 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
   function readMessageAttachment(account: MailAccount, mailbox: string, uidValidity: string, uid: number, part: string) {
     return withMailbox(account, mailbox, { readOnly: true, uidValidity }, async (client) => {
       const message = await client.fetchOne(uid, { bodyStructure: true }, { uid: true });
-      const attachment = selectedMimeParts(message ? message.bodyStructure : undefined).attachments.find(({ partId }) => partId === part);
+      const structure = message ? message.bodyStructure : undefined;
+      const attachment = selectedMimeParts(structure).attachments.find(({ partId }) => partId === part);
       if (!attachment) throw new MailTransportError('message_not_found');
       if ((attachment.size ?? 0) > MAX_ATTACHMENT_BYTES) throw new MailTransportError('message_too_large');
-      const response = await client.fetchOne(uid, { bodyParts: fetchPartQueries(part, MAX_ATTACHMENT_BYTES) }, { uid: true });
-      const headers = response && response.bodyParts?.get(`${part}.mime`);
-      const content = response && response.bodyParts?.get(part);
+      const section = structure?.childNodes ? part : 'text';
+      const response = await client.fetchOne(uid, { bodyParts: fetchPartQueries(section, MAX_ATTACHMENT_BYTES) }, { uid: true });
+      const headers = response && (section === 'text' ? response.headers : response.bodyParts?.get(`${section}.mime`));
+      const content = response && response.bodyParts?.get(section);
       if (!headers || !content) throw new MailTransportError('message_not_found');
       if (headers.length > MAX_MIME_HEADERS || content.length > MAX_ATTACHMENT_BYTES) throw new MailTransportError('message_too_large');
       if (attachment.size != null && content.length !== attachment.size) throw new MailTransportError('invalid_message');
+      // Multipart transfer encodings leave the container's bytes intact.
+      if (attachment.type.startsWith('multipart/')) return { content: new Uint8Array(content), attachment };
       try {
         const { attachments: [attachmentBody] } = await PostalMime.parse(mimeSource(headers, content, 'Content-Disposition: attachment\r\n'), {
           maxHeadersSize: MAX_MIME_HEADERS + 128, forceRfc822Attachments: true,

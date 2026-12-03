@@ -32,6 +32,10 @@ export function imapEntry(account: CachedImapAccount, mailbox: string, uidValidi
 type ImapEntry = ReturnType<typeof imapEntry>;
 type Reading = { id: string; body?: RelayMessageBody; bodyError?: string; retrying: boolean; failures: number };
 
+function needsAttachmentMetadata(entry: ImapEntry, body: RelayMessageBody | undefined) {
+  return body?.html != null && body.attachments === undefined && (entry.row.hasAttachments === true || /cid:/i.test(body.html));
+}
+
 export function useImapReader(
   ownerId: () => number,
   repository: () => Repository,
@@ -82,7 +86,7 @@ export function useImapReader(
       const cached = await repo.readAttentionImapMessage(owner, entry.location, true);
       if (!isCurrent()) return;
       next.body = cached ?? next.body;
-      const refreshAttachments = Boolean(entry.row.hasAttachments && next.body?.html != null && !next.body.attachments);
+      const refreshAttachments = needsAttachmentMetadata(entry, next.body);
       if ((next.body?.html != null && !refreshAttachments) || !online.value) {
         next.retrying = false;
         next.bodyError = !online.value && !next.body ? 'Reconnect to download this message.' : undefined;
@@ -123,7 +127,7 @@ export function useImapReader(
     clearTimeout(retryTimer);
     const next = reading.value;
     const entry = current.value;
-    if (!entry || !next || (next.body?.html != null && (!entry.row.hasAttachments || next.body.attachments))) return;
+    if (!entry || !next || (next.body?.html != null && !needsAttachmentMetadata(entry, next.body))) return;
     if (connected) {
       next.failures = 0;
       void load(entry, next);
