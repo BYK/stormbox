@@ -272,7 +272,7 @@ function beforeDeadline<T>(operation: Promise<T>, timeout: number): Promise<T> {
 
 export function createMailTransport(openSocket: SmtpConnect = connect, {
   operationTimeout = 15_000, folderTimeout = 6_000, syncTimeout = 20_000, searchFolderTimeout = 12_000,
-  batchIdleTimeout = 2_000,
+  sessionIdleTimeout = 2_000,
 } = {}) {
   const transport = createSocketsTransport((address, options) => openSocket(address, {
     secureTransport: options?.secureTransport ?? 'off',
@@ -318,30 +318,37 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     }
   }
 
-  function createImapBatchSession(account: MailAccount) {
+  function createImapSession(account: MailAccount) {
     let idle: ReturnType<typeof setTimeout> | undefined;
     let client: ImapFlow | undefined;
+    let busy = false;
     function close() {
       clearTimeout(idle);
       client?.close();
       client = undefined;
     }
     async function run<T>(task: (client: ImapFlow) => Promise<T>, timeout: number): Promise<T> {
+      if (busy) return withClient(account.imap, task, timeout);
       clearTimeout(idle);
       if (client && !client.usable) close();
       const reused = client != null;
       const selected = client ??= makeClient(account.imap);
+      busy = true;
       try {
         return await beforeDeadline(reused ? task(selected) : selected.connect().then(() => task(selected)), timeout);
       } catch (error) {
         close();
         throw connectionError(error);
       } finally {
-        if (client) idle = setTimeout(close, batchIdleTimeout);
+        busy = false;
+        if (client) idle = setTimeout(close, sessionIdleTimeout);
       }
     }
     return {
       runMessageBatch: runSelectedBatch.bind(undefined, run),
+      readMessage: (mailbox: string, uidValidity: string, uid: number) => readMessage(account, mailbox, uidValidity, uid, run),
+      readMessageAttachment: (mailbox: string, uidValidity: string, uid: number, part: string) =>
+        readMessageAttachment(account, mailbox, uidValidity, uid, part, run),
       close,
     };
   }
@@ -370,9 +377,10 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     mailbox: string,
     options: { readOnly: boolean; uidValidity?: string },
     task: (client: ImapFlow, selected: MailboxObject) => Promise<T>,
-    timeout?: number,
+    timeout = operationTimeout,
+    useClient: UseImapClient = (task, time) => withClient(account.imap, task, time),
   ): Promise<T> {
-    return withClient(account.imap, (client) => withSelectedMailbox(client, mailbox, options, (selected) => task(client, selected)), timeout);
+    return useClient((client) => withSelectedMailbox(client, mailbox, options, (selected) => task(client, selected)), timeout);
   }
 
   async function readFolders(client: ImapFlow, includeServerRoles = false): Promise<ImapFolder[]> {
@@ -588,7 +596,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     }
   }
 
-  function readMessageAttachment(account: MailAccount, mailbox: string, uidValidity: string, uid: number, part: string) {
+  function readMessageAttachment(account: MailAccount, mailbox: string, uidValidity: string, uid: number, part: string, useClient?: UseImapClient) {
     return withMailbox(account, mailbox, { readOnly: true, uidValidity }, async (client) => {
       const message = await client.fetchOne(uid, { bodyStructure: true }, { uid: true });
       const structure = message ? message.bodyStructure : undefined;
@@ -613,15 +621,15 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       } catch {
         throw new MailTransportError('invalid_message');
       }
-    });
+    }, undefined, useClient);
   }
 
-  function readMessage(account: MailAccount, mailbox: string, uidValidity: string, uid: number): Promise<ImapMessageBody> {
+  function readMessage(account: MailAccount, mailbox: string, uidValidity: string, uid: number, useClient?: UseImapClient): Promise<ImapMessageBody> {
     return withMailbox(account, mailbox, { readOnly: true, uidValidity }, async (client) => {
       const message = await client.fetchOne(uid, MESSAGE_QUERY, { uid: true });
       if (!message) throw new MailTransportError('message_not_found');
       return messageBody(client, mailbox, uidValidity, message);
-    });
+    }, undefined, useClient);
   }
 
   function readMessagePreviews(account: MailAccount, mailbox: string, uidValidity: string, uids: number[]): Promise<Record<number, string>> {
@@ -957,9 +965,9 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     }
   }
 
-  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch, createImapBatchSession };
+  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch, createImapSession };
 }
 
 export const {
-  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch, createImapBatchSession,
+  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch, createImapSession,
 } = createMailTransport();

@@ -18,6 +18,7 @@ before(async () => {
       export class MailTransportError extends Error { constructor(code) { super(code); this.code = code; } }
       export const listMessages = (...args) => globalThis[Symbol.for('stormbox.test.imap')].listMessages(...args);
       export const listMailboxWindows = (...args) => globalThis[Symbol.for('stormbox.test.imap')].listMailboxWindows(...args);
+      export const createImapSession = (...args) => globalThis[Symbol.for('stormbox.test.imap')].createImapSession(...args);
       export const patchMailboxKeywords = (...args) => globalThis[Symbol.for('stormbox.test.imap')].patchMailboxKeywords(...args);
       export const readMessagePreviews = () => ({});
       export const verifyImapAccount = () => {};
@@ -48,14 +49,14 @@ const message = { uid: 10, subject: 'Hello', receivedAt, from: [], to: [], cc: [
   inReplyTo: null, messageId: null, keywords: [], labels: [], gmailLabels: false, seen: false, flagged: false, size: 10 };
 const window = { mailbox: 'INBOX', uidValidity: '1', total: 1, complete: true, minUid: 10, messages: [message] };
 
-function fixture(t, mailer) {
+function fixture(t, mailer, accountName = account.id) {
   const db = new DatabaseSync(':memory:');
   globalThis[transport] = mailer;
   t.after(() => { db.close(); delete globalThis[transport]; });
   let nextAlarm = null;
   let alarmWrites = 0;
   const store = new AccountState({
-    id: { name: account.id },
+    id: { name: accountName },
     waitUntil() {},
     storage: {
       sql: { exec(query, ...params) {
@@ -70,10 +71,42 @@ function fixture(t, mailer) {
       },
       async getAlarm() { return nextAlarm; },
       async setAlarm(at) { nextAlarm = at; alarmWrites += 1; },
+      async deleteAll() {},
+      async deleteAlarm() { nextAlarm = null; },
     },
   }, { IMAP_ACCOUNTS: JSON.stringify([account]) });
   return { store, alarmWrites: () => alarmWrites };
 }
+
+test('direct reads reuse the account session, replace credentials, and stop after disconnect', async (t) => {
+  const sessions = [];
+  const managed = { ...account, id: 'managed_work' };
+  const { store } = fixture(t, { createImapSession(connection) {
+    const session = {
+      connection,
+      closed: false,
+      close() { this.closed = true; },
+      readMessage: async (_mailbox, _validity, uid) => ({ uid }),
+      readMessageAttachment: async (_mailbox, _validity, uid, part) => ({ uid, part }),
+    };
+    sessions.push(session);
+    return session;
+  } }, managed.id);
+  assert.deepEqual(await store.readImapMessage(account, 'INBOX', '1', 44), { error: 'message_not_found' });
+  assert.deepEqual(await store.readImapMessage(managed, 'INBOX', '1', 44), { value: { uid: 44 } });
+  assert.deepEqual(await store.readImapAttachment(managed, 'INBOX', '1', 44, '2'), { value: { uid: 44, part: '2' } });
+  assert.equal(sessions.length, 1);
+
+  const fresh = { ...managed, imap: { ...managed.imap, password: 'rotated-password' } };
+  assert.deepEqual(await store.readImapMessage(fresh, 'INBOX', '1', 45), { value: { uid: 45 } });
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].closed, true);
+  assert.equal(sessions[1].connection, fresh);
+  await store.forgetManagedMailbox();
+  assert.equal(sessions[1].closed, true);
+  assert.deepEqual(await store.readImapMessage(fresh, 'INBOX', '1', 45), { error: 'message_not_found' });
+  assert.equal(sessions.length, 2);
+});
 
 test('concurrent folder reads share one connection until invalidation after a write', async (t) => {
   const reads = [];

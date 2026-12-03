@@ -3,7 +3,7 @@ import { newAttentionNotifications } from './attention-notifications';
 import { mailAccounts, type Env } from './config';
 import { HttpError } from './http';
 import { jmapKeywords, type KeywordError, type KeywordUpdate, type KeywordWriteOutcome } from './keywords';
-import { listMailboxWindows, listMessages, MailTransportError, patchMailboxKeywords, readMessagePreviews, type ImapKeywordResult, type ImapMessage, type ImapWindow, type MailAccount, type MailTransportErrorCode } from './mail-transport';
+import { createImapSession, listMailboxWindows, listMessages, MailTransportError, patchMailboxKeywords, readMessagePreviews, type ImapKeywordResult, type ImapMessage, type ImapWindow, type MailAccount, type MailTransportErrorCode } from './mail-transport';
 import { getManagedAccount } from './managed-accounts';
 import { hasPushSubscribers, notifyArrival, observePushConversations, pushAttentionStates } from './push';
 
@@ -225,6 +225,7 @@ function mailboxRole(path: string, specialUse: string | null): string | null {
 export class AccountState extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   private readonly readingFolders = new Map<string, { generation: number; window: Promise<ImapWindow> }>();
+  private imapReader?: { credentials: string; session: ReturnType<typeof createImapSession> };
   private syncing?: Promise<AccountSnapshot>;
   private settingKeywords?: Promise<KeywordWriteOutcome>;
   private delivering?: Promise<void>;
@@ -237,6 +238,31 @@ export class AccountState extends DurableObject<Env> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(SCHEMA);
+  }
+
+  private async readWithImapSession<T>(account: MailAccount, read: (session: ReturnType<typeof createImapSession>) => Promise<T>):
+    Promise<{ value: T } | { error: MailTransportErrorCode }> {
+    if (this.forgotten || this.ctx.id.name !== account.id) return { error: 'message_not_found' as const };
+    const { imap } = account;
+    const credentials = JSON.stringify([imap.host, imap.port, imap.mode, imap.user,
+      'accessToken' in imap ? [imap.accessToken] : imap.password]);
+    if (this.imapReader?.credentials !== credentials) {
+      this.imapReader?.session.close();
+      this.imapReader = { credentials, session: createImapSession(account) };
+    }
+    try {
+      return { value: await read(this.imapReader.session) };
+    } catch (error) {
+      return { error: error instanceof MailTransportError ? error.code : 'mail_unavailable' as const };
+    }
+  }
+
+  readImapMessage(account: MailAccount, mailbox: string, uidValidity: string, uid: number) {
+    return this.readWithImapSession(account, (session) => session.readMessage(mailbox, uidValidity, uid));
+  }
+
+  readImapAttachment(account: MailAccount, mailbox: string, uidValidity: string, uid: number, part: string) {
+    return this.readWithImapSession(account, (session) => session.readMessageAttachment(mailbox, uidValidity, uid, part));
   }
 
   private getState(name: string): number {
@@ -795,6 +821,8 @@ export class AccountState extends DurableObject<Env> {
   async forgetManagedMailbox(): Promise<void> {
     if (!this.ctx.id.name?.startsWith('managed_')) return;
     this.forgotten = true;
+    this.imapReader?.session.close();
+    this.imapReader = undefined;
     await this.ctx.storage.deleteAll();
     await this.ctx.storage.deleteAlarm();
   }

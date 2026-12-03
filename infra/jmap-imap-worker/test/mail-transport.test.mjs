@@ -532,7 +532,7 @@ test('reports a body while the next body is still waiting on IMAP', { timeout: 3
 test('consecutive mailbox groups within one batch share a connection and preserve UID validity checks', async () => {
   const fixture = makeImapSocket();
   const transport = createMailTransport(fixture.connect);
-  const session = transport.createImapBatchSession(account);
+  const session = transport.createImapSession(account);
   const read = (mailbox, validity) => session.runMessageBatch(mailbox, validity, [{ uid: 44, type: 'read' }], { bodyBytes: 4096 });
   try {
     assert.match((await read('INBOX', '7'))[0].value.text, /Hi from IMAP!/);
@@ -549,8 +549,8 @@ test('consecutive mailbox groups within one batch share a connection and preserv
 
 test('an idle batch connection closes and a later group reconnects', { timeout: 3000 }, async () => {
   const fixture = makeImapSocket();
-  const transport = createMailTransport(fixture.connect, { batchIdleTimeout: 50 });
-  const session = transport.createImapBatchSession(account);
+  const transport = createMailTransport(fixture.connect, { sessionIdleTimeout: 50 });
+  const session = transport.createImapSession(account);
   const read = () => session.runMessageBatch('INBOX', '7', [{ uid: 44, type: 'read' }], { bodyBytes: 4096 });
   try {
     assert.match((await read())[0].value.text, /Hi from IMAP!/);
@@ -561,6 +561,46 @@ test('an idle batch connection closes and a later group reconnects', { timeout: 
     session.close();
   }
   await fixture.sockets[1].closed;
+});
+
+test('direct body and attachment reads reuse the same authenticated IMAP connection', async () => {
+  const fixture = makeImapSocket({ mime: true });
+  const session = createMailTransport(fixture.connect).createImapSession(account);
+  try {
+    const body = await session.readMessage('INBOX', '7', 44);
+    assert.match(body.html, /cid:logo@example.test/);
+    assert.equal(new TextDecoder().decode((await session.readMessageAttachment('INBOX', '7', 44, '2')).content), 'logo');
+    assert.equal(fixture.connections(), 1);
+    assert.equal(fixture.calls.filter((line) => / EXAMINE /.test(line)).length, 1);
+  } finally {
+    session.close();
+  }
+  await fixture.sockets[0].closed;
+});
+
+test('a foreground read bypasses a busy session and a timed-out session reconnects', { timeout: 3000 }, async () => {
+  const stalled = Promise.withResolvers();
+  let hold = true;
+  const fixture = makeImapSocket({ additionalUid: 56, stall: (command) => {
+    if (!hold || !/^UID FETCH 44 .*BODY\.PEEK\[\]/.test(command)) return false;
+    hold = false;
+    stalled.resolve();
+    return true;
+  } });
+  const session = createMailTransport(fixture.connect, { operationTimeout: 250 }).createImapSession(account);
+  const slow = session.readMessage('INBOX', '7', 44);
+  const timedOut = assert.rejects(slow, { code: 'mail_timeout' });
+  try {
+    await stalled.promise;
+    assert.match((await session.readMessage('INBOX', '7', 56)).text, /Hi from IMAP!/);
+    assert.equal(fixture.connections(), 2);
+    await timedOut;
+    await fixture.sockets[0].closed;
+    assert.match((await session.readMessage('INBOX', '7', 44)).text, /Hi from IMAP!/);
+    assert.equal(fixture.connections(), 3);
+  } finally {
+    session.close();
+  }
 });
 
 test('a batch groups compatible flags by UID and preserves a later conflicting write', async () => {

@@ -8,9 +8,9 @@ import { authorization, consumeSessionAssertion, HttpError, json, matchesToken, 
 import { jmap, session, type JmapAccount, type JmapStore } from './jmap';
 import { isTagKeyword } from './keywords';
 import {
-  createImapBatchSession, listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
+  createImapSession, listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
   readMessage, readMessageAttachment, readMessageSource, searchMessages,
-  type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type MailAccount, type MoveAction,
+  type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type MailAccount, type MailTransportErrorCode, type MoveAction,
 } from './mail-transport';
 import {
   getManagedAccount, listManagedAccounts, listManagedIds, managedAccountInput, registerManagedAccount, removeManagedAccount,
@@ -31,6 +31,23 @@ function accountObject(env: Env, account: JmapAccount) {
   return env.MAILBOXES.getByName(account.id);
 }
 
+async function readMail<T>(read: () => Promise<{ value: T } | { error: MailTransportErrorCode }>, direct: () => Promise<T>) {
+  let result: Awaited<ReturnType<typeof read>>;
+  try {
+    result = await read();
+  } catch {
+    // Mail reads can continue if the account object cannot initialize its cache.
+    return direct();
+  }
+  if ('error' in result) throw new MailTransportError(result.error);
+  return result.value;
+}
+
+function readAccountMessage(env: Env, account: MailAccount, mailbox: string, uidValidity: string, uid: number) {
+  return readMail(() => accountObject(env, account).readImapMessage(account, mailbox, uidValidity, uid),
+    () => readMessage(account, mailbox, uidValidity, uid));
+}
+
 function makeStore(env: Env, configured: readonly MailAccount[], paired = false): JmapStore {
   const connections = new Map(configured.map((account) => [account.id, account]));
   async function open(account: JmapAccount): Promise<MailAccount> {
@@ -41,7 +58,7 @@ function makeStore(env: Env, configured: readonly MailAccount[], paired = false)
   return {
     snapshot: (account) => accountObject(env, account).refresh(account.id),
     changes: (account, type, since, max) => accountObject(env, account).changes(since, type, max),
-    body: async (account, { path, uidValidity, uid }) => readMessage(await open(account), path, uidValidity, uid),
+    body: async (account, { path, uidValidity, uid }) => readAccountMessage(env, await open(account), path, uidValidity, uid),
     source: async (account, id) => {
       const message = await accountObject(env, account).message(id);
       return message ? readMessageSource(await open(account), message.path, message.uidValidity, message.uid) : null;
@@ -273,7 +290,7 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
         for (const { index } of queue) report(index, result);
         continue;
       }
-      const session = createImapBatchSession(account);
+      const session = createImapSession(account);
       try {
         const deferredWrites = new Map<string, Set<number>>();
         for (let position = 0; position < queue.length;) {
@@ -451,14 +468,17 @@ async function relay(request: Request, url: URL, env: Env): Promise<Response> {
   const uidValidity = String(number(url.searchParams.get('uidValidity'), 0xffffffff));
   const messageUid = number(uid, 0xffffffff);
   if (attachmentPart && request.method === 'GET') {
-    const { content } = await readMessageAttachment(account, mailbox, uidValidity, messageUid, attachmentPart);
+    const { content } = await readMail(
+      () => accountObject(env, account).readImapAttachment(account, mailbox, uidValidity, messageUid, attachmentPart),
+      () => readMessageAttachment(account, mailbox, uidValidity, messageUid, attachmentPart),
+    );
     return new Response(content, { headers: {
       'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream',
       'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff',
     } });
   }
   if (parts.length === 4 && request.method === 'GET') {
-    return json(await readMessage(account, mailbox, uidValidity, messageUid));
+    return json(await readAccountMessage(env, account, mailbox, uidValidity, messageUid));
   }
   if (parts.length === 4 && request.method === 'PATCH') {
     const patch = messagePatch(messageUid, await readJson(request, 65_536));
