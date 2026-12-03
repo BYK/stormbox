@@ -5,6 +5,7 @@ import type { ParsedAddress } from '../../../utils/address-parse';
 const API_ROOT = '/api/imap/v1';
 const BATCH_LIMIT = 8;
 const BATCH_WAIT_MS = 8;
+const BATCH_STREAM_TYPE = 'application/x-ndjson';
 
 type BatchLane = 'mailboxes' | 'bodies' | 'writes' | 'prefetch';
 type DispatchMode = 'batch' | 'direct';
@@ -169,6 +170,40 @@ function messagePath(location: ImapMessageLocation, suffix = '') {
 function errorCode(payload: unknown): string | undefined {
   if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string') return payload.error;
   return undefined;
+}
+
+function isBatchResponse(item: unknown): item is BatchResponse {
+  return Boolean(item && typeof item === 'object' && 'status' in item && typeof item.status === 'number'
+    && Number.isInteger(item.status) && item.status >= 200 && item.status <= 599 && Object.hasOwn(item, 'body'));
+}
+
+async function readBatchStream(body: ReadableStream<Uint8Array>, size: number, report: (item: BatchResponse, index: number) => void) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  const received = new Set<number>();
+  let partial = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = (partial + value).split('\n');
+      partial = lines.pop() ?? '';
+      for (const line of lines) {
+        const item: unknown = JSON.parse(line);
+        if (!isBatchResponse(item) || !('index' in item) || typeof item.index !== 'number' || !Number.isInteger(item.index)
+          || item.index < 0 || item.index >= size || received.has(item.index)) {
+          throw new Error('The mail relay returned an invalid batch response.');
+        }
+        received.add(item.index);
+        report(item, item.index);
+      }
+    }
+    if (partial || received.size !== size) throw new Error('The mail relay did not finish the batch response.');
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export class AttentionRelay {
@@ -372,7 +407,7 @@ export class AttentionRelay {
     }
     for (const { onDispatch } of items) onDispatch?.('batch');
     const response = await this.rawRequest('/batch', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: BATCH_STREAM_TYPE },
       body: JSON.stringify({ requests: items.map(({ request }) => request) }),
     });
     if (!response.ok) {
@@ -387,19 +422,22 @@ export class AttentionRelay {
       }
       throw this.relayError(response.status, code);
     }
-    const result = await response.json() as { responses?: BatchResponse[] } | null;
-    if (!Array.isArray(result?.responses) || result.responses.length !== items.length
-      || result.responses.some((item) => !item || !Number.isInteger(item.status) || item.status < 200
-        || item.status > 599 || !Object.hasOwn(item, 'body'))) {
-      throw new Error('The mail relay returned an invalid batch response.');
-    }
-    result.responses.forEach(({ status, body }, index) => {
+    const report = ({ status, body }: BatchResponse, index: number) => {
       const item = items[index];
       const code = errorCode(body);
       if (status >= 200 && status < 300) item.resolve(body);
       else if ((lane === 'bodies' || lane === 'prefetch') && status === 413 && code === 'batch_body_limit') sendOne(item);
       else item.reject(this.relayError(status, code));
-    });
+    };
+    if (response.headers.get('Content-Type')?.split(';', 1)[0] === BATCH_STREAM_TYPE && response.body) {
+      await readBatchStream(response.body, items.length, report);
+      return;
+    }
+    const result = await response.json() as { responses?: unknown } | null;
+    if (!Array.isArray(result?.responses) || result.responses.length !== items.length || !result.responses.every(isBatchResponse)) {
+      throw new Error('The mail relay returned an invalid batch response.');
+    }
+    result.responses.forEach(report);
   }
 
   private async rawRequest(path: string, init: RequestInit, timeout = 30_000) {

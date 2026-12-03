@@ -147,6 +147,27 @@ describe('IMAP relay batch client', () => {
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${root}/batch`, bodyPath(2)]);
   });
 
+  it('resolves a streamed body out of order before the remaining response arrives', async () => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const encoder = new TextEncoder();
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(new Headers(init?.headers).get('Accept')).toBe('application/x-ndjson');
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }), {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      });
+    });
+    const relay = new AttentionRelay(fetcher);
+    const first = relay.body(location(1));
+    const second = relay.body(location(2));
+    const firstCheck = expect(first).rejects.toThrow('did not finish the batch response');
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    stream.enqueue(encoder.encode('{"index":1,"status":200,"body":'));
+    stream.enqueue(encoder.encode('{"text":"ready"}}\n'));
+    await expect(second).resolves.toMatchObject({ text: 'ready' });
+    stream.close();
+    await firstCheck;
+  });
+
   it('does not queue foreground body reads or another account behind automatic prefetch', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });

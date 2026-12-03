@@ -439,6 +439,19 @@ test('batched bodies share one selected mailbox and preserve missing and oversiz
   assert.equal(fixture.calls.filter((line) => /BODY\.PEEK\[\]</.test(line)).length, 1);
 });
 
+test('reports a body while the next body is still waiting on IMAP', { timeout: 3000 }, async () => {
+  const fixture = makeImapSocket({ additionalUid: 56, stall: (command) => /^UID FETCH 56 .*BODY\.PEEK\[\]/.test(command) });
+  const transport = createMailTransport(fixture.connect, { operationTimeout: 250 });
+  let finished = false;
+  const { promise, resolve } = Promise.withResolvers();
+  const requests = [44, 56].map((uid) => ({ type: 'read', uid }));
+  const batch = transport.runMessageBatch(account, 'INBOX', '7', requests, { bodyBytes: 4096 }, undefined, undefined,
+    (index, result) => { if (index === 0) resolve(result); }).then((results) => { finished = true; return results; });
+  assert.match((await promise).value.text, /Hi from IMAP!/);
+  assert.equal(finished, false);
+  assert.deepEqual((await batch)[1], { error: 'mail_timeout' });
+});
+
 test('a batch groups compatible flags by UID and preserves a later conflicting write', async () => {
   const fixture = makeImapSocket({ additionalUid: 56 });
   const transport = createMailTransport(fixture.connect);

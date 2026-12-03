@@ -25,6 +25,7 @@ const RELAY = '/api/imap/v1';
 const MAX_BATCH_ITEMS = 8;
 const BATCH_BODY_BYTES = 8 * 1024 * 1024;
 const BATCH_TIMEOUT = 20_000;
+const BATCH_STREAM_TYPE = 'application/x-ndjson';
 
 function accountObject(env: Env, account: JmapAccount) {
   return env.MAILBOXES.getByName(account.id);
@@ -230,11 +231,6 @@ async function batchRead<T>(task: () => Promise<T>, deadline: number): Promise<T
   }
 }
 
-async function batchError(error: unknown): Promise<BatchResult> {
-  const response = errorResponse(error);
-  return { status: response.status, body: await response.json() };
-}
-
 async function relayBatch(request: Request, url: URL, env: Env): Promise<Response> {
   if (request.method !== 'POST') throw new HttpError(405, 'method_not_allowed');
   const paired = pairedAuthorization(request, env);
@@ -253,7 +249,7 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
       queue.push(item);
       byAccount.set(item.id, queue);
     } catch (error) {
-      results[index] = await batchError(error);
+      results[index] = errorResult(error);
     }
   }
   const configured = mailAccounts(env);
@@ -262,7 +258,8 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
   const budget = { bodyBytes: BATCH_BODY_BYTES };
   const queues = byAccount.values();
 
-  async function execute() {
+  type Report = (index: number, result: BatchResult) => void;
+  async function execute(report: Report) {
     for (const queue of queues) {
       const id = queue[0].id;
       let account: MailAccount;
@@ -272,8 +269,8 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
         if (!connected) throw new HttpError(404, 'account_not_found');
         account = connected;
       } catch (error) {
-        const result = await batchError(error);
-        for (const { index } of queue) results[index] = result;
+        const result = errorResult(error);
+        for (const { index } of queue) report(index, result);
         continue;
       }
       const deferredWrites = new Map<string, Set<number>>();
@@ -294,30 +291,63 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
             const location = JSON.stringify([item.mailbox, item.uidValidity]);
             const priorFailures = deferredWrites.get(location) ?? new Set<number>();
             deferredWrites.set(location, priorFailures);
-            const outcomes = await runMessageBatch(account, item.mailbox, item.uidValidity, operations, budget, remaining, priorFailures)
+            const reportOutcome = (offset: number, outcome: Awaited<ReturnType<typeof runMessageBatch>>[number]) => {
+              report(queue[position + offset].index, 'error' in outcome
+                ? errorResult(new MailTransportError(outcome.error)) : { status: 200, body: outcome.value });
+            };
+            const outcomes = await runMessageBatch(account, item.mailbox, item.uidValidity, operations, budget, remaining,
+              priorFailures, reportOutcome)
               .finally(() => containsWrite ? accountObject(env, account).invalidateFolders(id).catch(() => {}) : undefined);
-            for (const [offset, outcome] of outcomes.entries()) {
-              results[queue[position + offset].index] = 'error' in outcome
-                ? await batchError(new MailTransportError(outcome.error)) : { status: 200, body: outcome.value };
-            }
+            outcomes.forEach((outcome, offset) => reportOutcome(offset, outcome));
           } else {
             const body = item.kind === 'mailboxes'
               ? await batchRead(async () => ({ mailboxes: await listMailboxes(account, deadline - Date.now()) }), deadline)
               : await batchRead(() => folderWindow(env, account, managed, item.mailbox, item.limit), deadline);
-            results[item.index] = { status: 200, body };
+            report(item.index, { status: 200, body });
           }
         } catch (error) {
-          const result = await batchError(error);
-          for (let pending = position; pending < end; pending += 1) results[queue[pending].index] = result;
+          const result = errorResult(error);
+          for (let pending = position; pending < end; pending += 1) report(queue[pending].index, result);
         }
         position = end;
       }
     }
   }
 
-  // Each folder-window group can open two Durable Object calls concurrently.
-  await Promise.all([execute(), execute()]);
-  return json({ responses: results });
+  function executeBatch(report: Report) {
+    // Each folder-window group can open two Durable Object calls concurrently.
+    return Promise.all([execute(report), execute(report)]);
+  }
+
+  if (request.headers.get('Accept') !== BATCH_STREAM_TYPE) {
+    await executeBatch((index, result) => { results[index] ??= result; });
+    return json({ responses: results }, 200, { Vary: 'Accept' });
+  }
+
+  const encoder = new TextEncoder();
+  const emitted = new Set<number>();
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      function report(index: number, result: BatchResult) {
+        if (canceled || emitted.has(index)) return;
+        controller.enqueue(encoder.encode(`${JSON.stringify({ index, ...result })}\n`));
+        emitted.add(index);
+      }
+      results.forEach((result, index) => report(index, result));
+      void executeBatch(report).then(() => {
+        if (!canceled) controller.close();
+      }, (error) => {
+        canceled = true;
+        controller.error(error);
+      });
+    },
+    cancel() { canceled = true; },
+  });
+  return new Response(body, { headers: {
+    'Cache-Control': 'no-store, no-transform', 'Content-Type': BATCH_STREAM_TYPE,
+    'X-Content-Type-Options': 'nosniff', Vary: 'Accept',
+  } });
 }
 
 async function relay(request: Request, url: URL, env: Env): Promise<Response> {
@@ -527,15 +557,16 @@ function addCors(request: Request, response: Response, env: Env): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 
-function errorResponse(error: unknown): Response {
-  if (error instanceof HttpError) return json({ error: error.code }, error.status);
+function errorResult(error: unknown): BatchResult {
+  if (error instanceof HttpError) return { status: error.status, body: { error: error.code } };
   if (error instanceof MailTransportError) {
+    const body = { error: error.code };
     switch (error.code) {
-      case 'mailbox_changed': return json({ error: error.code }, 409);
-      case 'message_not_found': return json({ error: error.code }, 404);
+      case 'mailbox_changed': return { status: 409, body };
+      case 'message_not_found': return { status: 404, body };
       case 'message_too_large':
-      case 'batch_body_limit': return json({ error: error.code }, 413);
-      case 'mail_timeout': return json({ error: error.code }, 504);
+      case 'batch_body_limit': return { status: 413, body };
+      case 'mail_timeout': return { status: 504, body };
       case 'same_mailbox':
       case 'move_not_supported':
       case 'archive_not_configured':
@@ -543,11 +574,11 @@ function errorResponse(error: unknown): Response {
       case 'archive_rejected':
       case 'junk_not_configured':
       case 'labels_not_supported':
-      case 'trash_not_configured': return json({ error: error.code }, 422);
-      default: return json({ error: error.code }, 502);
+      case 'trash_not_configured': return { status: 422, body };
+      default: return { status: 502, body };
     }
   }
-  return json({ error: 'gateway_unavailable' }, 502);
+  return { status: 502, body: { error: 'gateway_unavailable' } };
 }
 
 export default {
@@ -574,7 +605,8 @@ export default {
       }
       return json({ error: 'not_found' }, 404);
     } catch (error) {
-      const response = errorResponse(error);
+      const { body, status } = errorResult(error);
+      const response = json(body, status);
       return url.pathname.startsWith('/api/') ? response : addCors(request, response, env);
     }
   },

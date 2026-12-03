@@ -157,6 +157,13 @@ test('relay batches enforce direct route authorization and return ordered per-it
   ]);
   assert.equal((await batch([], headers)).status, 400);
   assert.equal((await batch(Array(9).fill(read), headers)).status, 413);
+  const stream = await batch([read, patch], { ...headers, Accept: 'application/x-ndjson' });
+  assert.equal(stream.headers.get('Content-Type'), 'application/x-ndjson');
+  const results = (await stream.text()).trimEnd().split('\n').map(JSON.parse);
+  assert.deepEqual(results, [
+    { index: 1, status: 400, body: { error: 'invalid_flags' } },
+    { index: 0, status: 404, body: { error: 'account_not_found' } },
+  ]);
 });
 
 test('generic JMAP requires its bearer token and supports Core/echo', async () => {

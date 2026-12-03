@@ -692,12 +692,16 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
   }
 
   async function runMessageBatch(account: MailAccount, mailbox: string, uidValidity: string, operations: ImapBatchOperation[],
-    budget: ImapBatchBudget, timeout = operationTimeout, deferredWrites = new Set<number>()): Promise<ImapBatchResult[]> {
+    budget: ImapBatchBudget, timeout = operationTimeout, deferredWrites = new Set<number>(),
+    onRead?: (position: number, result: ImapBatchResult) => void): Promise<ImapBatchResult[]> {
     const outcomes: (ImapBatchResult | undefined)[] = Array.from({ length: operations.length });
     const readOnly = operations.every(({ type }) => type === 'read');
     function record(position: number, result: ImapBatchResult) {
+      const completed = outcomes[position];
+      if (completed) return completed;
       outcomes[position] = result;
-      if (operations[position].type !== 'read' && 'error' in result
+      if (operations[position].type === 'read') onRead?.(position, result);
+      else if ('error' in result
         && (result.error === 'mail_timeout' || result.error === 'mail_unavailable')) deferredWrites.add(operations[position].uid);
       return result;
     }
