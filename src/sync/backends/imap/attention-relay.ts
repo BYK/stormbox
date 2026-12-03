@@ -192,14 +192,15 @@ function isBatchResponse(item: unknown): item is BatchResponse {
 async function readBatchStream(body: ReadableStream<Uint8Array>, size: number,
   report: (item: BatchResponse, index: number) => void, rejectMissing: (index: number, error: unknown) => void,
 ) {
-  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
   const received = new Set<number>();
   let partial = '';
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      const lines = (partial + value).split('\n');
+      const lines = (partial + decoder.decode(value, { stream: true })).split('\n');
       partial = lines.pop() ?? '';
       for (const line of lines) {
         const item: unknown = JSON.parse(line);
@@ -211,7 +212,7 @@ async function readBatchStream(body: ReadableStream<Uint8Array>, size: number,
         received.add(item.index);
       }
     }
-    if (partial || received.size !== size) throw new Error('The mail relay did not finish the batch response.');
+    if (partial || decoder.decode() || received.size !== size) throw new Error('The mail relay did not finish the batch response.');
   } catch (error) {
     void reader.cancel().catch(() => {});
     for (let index = 0; index < size; index += 1) {
