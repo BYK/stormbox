@@ -63,6 +63,7 @@ export const DB_RPC = Object.freeze({
   ATTENTION_SAVE_RELAY_ACCOUNT: 'attention.saveRelayAccount',
   ATTENTION_REMOVE_RELAY_ACCOUNT: 'attention.removeRelayAccount',
   ATTENTION_BODY: 'attention.body',
+  IMAP_DOWNLOAD_ATTACHMENT: 'imap.downloadAttachment',
   IMAP_SEARCH: 'imap.search',
   IMAP_SEARCH_DOWNLOADED: 'imap.searchDownloaded',
   ATTENTION_ENQUEUE_IMAP_ACTION: 'attention.enqueueImapAction',

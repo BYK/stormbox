@@ -1,4 +1,5 @@
 import { connect } from 'cloudflare:sockets';
+import { Buffer } from 'node:buffer';
 import { connect as connectSmtp, CommandError, type Connect as SmtpConnect } from '@portable/smtp';
 import {
   AuthenticationFailure,
@@ -91,6 +92,19 @@ export interface ImapMessageBody extends ImapMessage {
   uidValidity: string;
   text: string;
   html: string;
+  attachments?: ImapAttachment[];
+}
+
+type BodyPart = NonNullable<FetchMessageObject['bodyStructure']>;
+
+interface ImapAttachment {
+  partId: string;
+  name: string | null;
+  type: string;
+  size: number | null;
+  disposition: string | null;
+  cid: string | null;
+  charset: string | null;
 }
 
 export interface ImapTagPatch {
@@ -139,6 +153,8 @@ export class MailTransportError extends Error {
 }
 
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 24 * 1024 * 1024;
+const MAX_MIME_HEADERS = 128 * 1024;
 const MAX_WINDOW_SIZE = 500;
 const MAX_PREVIEW_SOURCE_BYTES = 24 * 1024;
 
@@ -159,6 +175,46 @@ function addresses(list: MessageAddressObject[] | undefined): MailAddress[] {
 function hasAttachment(part: FetchMessageObject['bodyStructure']): boolean {
   return Boolean(part && (part.disposition?.toLowerCase() === 'attachment'
     || part.dispositionParameters?.filename || part.childNodes?.some(hasAttachment)));
+}
+
+function selectedMimeParts(structure: BodyPart | undefined) {
+  const display: { part: string; size: number; type: string; alternative?: BodyPart }[] = [];
+  const attachments: ImapAttachment[] = [];
+  let supported = structure != null;
+  function visit(node: BodyPart, depth: number, alternative?: BodyPart) {
+    if (depth > 32) { supported = false; return; }
+    const disposition = node.disposition?.toLowerCase() ?? null;
+    const name = node.dispositionParameters?.filename || node.parameters?.name || null;
+    const displayType = node.type === 'text/plain' || node.type === 'text/html';
+    const file = disposition === 'attachment' || (!displayType && Boolean(name || node.id));
+    if (!file && node.type.startsWith('multipart/')) {
+      if (!['multipart/mixed', 'multipart/alternative', 'multipart/related', 'multipart/signed'].includes(node.type)) supported = false;
+      node.childNodes?.forEach((child) => visit(child, depth + 1, node.type === 'multipart/alternative' ? node : alternative));
+    } else if (!file && (displayType || node.type === 'message/rfc822')) {
+      if (displayType && node.part && node.size != null && Number.isSafeInteger(node.size) && node.size >= 0
+        && !display.some(({ type }) => type === node.type)) {
+        display.push({ part: node.part, size: node.size, type: node.type, alternative });
+      } else supported = false;
+    } else if (node.part && /^\d+(?:\.\d+)*$/.test(node.part)) {
+      attachments.push({ partId: node.part, name, type: node.type, size: node.size ?? null,
+        disposition, cid: node.id ?? null, charset: node.parameters?.charset ?? null });
+    }
+  }
+  if (structure) visit(structure.part || structure.childNodes?.length ? structure : { ...structure, part: '1' }, 0);
+  if (display.length > 1 && (!display[0].alternative || display[0].alternative !== display[1].alternative)) supported = false;
+  return { display, attachments, supported };
+}
+
+function mimeSource(headers: Buffer, content: Buffer, additionalHeaders = '') {
+  let end = headers.length;
+  while (end > 0 && (headers[end - 1] === 10 || headers[end - 1] === 13)) end -= 1;
+  return Buffer.concat([
+    Buffer.from(additionalHeaders, 'ascii'), headers.subarray(0, end), Buffer.from('\r\n\r\n'), content,
+  ]);
+}
+
+function fetchPartQueries(part: string, size: number): NonNullable<FetchQueryObject['bodyParts']> {
+  return [{ key: `${part}.mime`, start: 0, maxLength: MAX_MIME_HEADERS + 1 }, { key: part, start: 0, maxLength: size + 1 }];
 }
 
 function messageTagState(message: FetchMessageObject) {
@@ -451,13 +507,70 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
 
   async function messageBody(client: ImapFlow, mailbox: string, uidValidity: string, message: FetchMessageObject,
     budget?: ImapBatchBudget): Promise<ImapMessageBody> {
+    const { attachments, display, supported } = selectedMimeParts(message.bodyStructure);
+    const details = { ...envelope(message), mailbox, uidValidity, ...(message.bodyStructure ? { attachments } : {}) };
+    if (supported && !display.length && attachments.length) return { ...details, text: '', html: '' };
+    if (supported && display.length && attachments.length) {
+      const expected = display.reduce((sum, part) => sum + part.size + MAX_MIME_HEADERS, 0);
+      if (expected <= MAX_MESSAGE_BYTES && expected <= (budget?.bodyBytes ?? MAX_MESSAGE_BYTES)) {
+        if (budget) budget.bodyBytes -= expected;
+        const response = await client.fetchOne(message.uid, {
+          bodyParts: display.flatMap(({ part, size }) => fetchPartQueries(part, size)),
+        }, { uid: true });
+        const parts = response && response.bodyParts;
+        if (parts) {
+          const sources = display.map(({ part, size }) => {
+            const headers = parts.get(`${part}.mime`);
+            const content = parts.get(part);
+            return headers?.length && headers.length <= MAX_MIME_HEADERS && content?.length === size
+              ? { source: mimeSource(headers, content), bytes: headers.length + content.length } : null;
+          });
+          if (sources.every((part) => part !== null)) {
+            if (budget) budget.bodyBytes += expected - sources.reduce((sum, { bytes }) => sum + bytes, 0);
+            try {
+              const bodies = await Promise.all(sources.map(({ source }) => PostalMime.parse(source, { maxHeadersSize: MAX_MIME_HEADERS })));
+              if (bodies.every((body, index) => display[index].size === 0
+                || typeof (display[index].type === 'text/html' ? body.html : body.text) === 'string')) {
+                return { ...details, text: bodies.map(({ text }) => text ?? '').join(''), html: bodies.map(({ html }) => html ?? '').join('') };
+              }
+            } catch {
+              // A summary can disagree with the MIME headers; use the original message.
+            }
+          }
+        }
+      }
+    }
     const source = await fetchSource(client, message.uid, message.size, budget);
     try {
-      const parsed = await PostalMime.parse(source, { maxNestingDepth: 64, maxHeadersSize: 128 * 1024 });
-      return { ...envelope(message), mailbox, uidValidity, text: parsed.text ?? '', html: parsed.html ?? '' };
+      const parsed = await PostalMime.parse(source, { maxNestingDepth: 64, maxHeadersSize: MAX_MIME_HEADERS });
+      return { ...details, text: parsed.text ?? '', html: parsed.html ?? '' };
     } catch {
       throw new MailTransportError('invalid_message');
     }
+  }
+
+  function readMessageAttachment(account: MailAccount, mailbox: string, uidValidity: string, uid: number, part: string) {
+    return withMailbox(account, mailbox, { readOnly: true, uidValidity }, async (client) => {
+      const message = await client.fetchOne(uid, { bodyStructure: true }, { uid: true });
+      const attachment = selectedMimeParts(message ? message.bodyStructure : undefined).attachments.find(({ partId }) => partId === part);
+      if (!attachment) throw new MailTransportError('message_not_found');
+      if ((attachment.size ?? 0) > MAX_ATTACHMENT_BYTES) throw new MailTransportError('message_too_large');
+      const response = await client.fetchOne(uid, { bodyParts: fetchPartQueries(part, MAX_ATTACHMENT_BYTES) }, { uid: true });
+      const headers = response && response.bodyParts?.get(`${part}.mime`);
+      const content = response && response.bodyParts?.get(part);
+      if (!headers || !content) throw new MailTransportError('message_not_found');
+      if (headers.length > MAX_MIME_HEADERS || content.length > MAX_ATTACHMENT_BYTES) throw new MailTransportError('message_too_large');
+      if (attachment.size != null && content.length !== attachment.size) throw new MailTransportError('invalid_message');
+      try {
+        const { attachments: [attachmentBody] } = await PostalMime.parse(mimeSource(headers, content, 'Content-Disposition: attachment\r\n'), {
+          maxHeadersSize: MAX_MIME_HEADERS + 128, forceRfc822Attachments: true,
+        });
+        if (!attachmentBody || typeof attachmentBody.content === 'string') throw new Error('Missing attachment payload');
+        return { content: new Uint8Array(attachmentBody.content), attachment };
+      } catch {
+        throw new MailTransportError('invalid_message');
+      }
+    });
   }
 
   function readMessage(account: MailAccount, mailbox: string, uidValidity: string, uid: number): Promise<ImapMessageBody> {
@@ -794,9 +907,9 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     }
   }
 
-  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch };
+  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch };
 }
 
 export const {
-  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch,
+  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch,
 } = createMailTransport();

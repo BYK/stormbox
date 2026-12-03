@@ -1,5 +1,6 @@
 import { JMAP_SERVER_URL } from '../../../defines';
 import { browserRelayAssertion, browserSessionEnabled } from '../../../services/browser-session';
+import type { BodyAttachmentRow } from '../../../types/db';
 import type { ParsedAddress } from '../../../utils/address-parse';
 
 const API_ROOT = '/api/imap/v1';
@@ -108,7 +109,18 @@ export interface ImapSearchPage {
 export interface RelayMessageBody {
   text: string;
   html: string | null;
+  attachments?: BodyAttachmentRow[];
 }
+
+type WireAttachment = {
+  partId: string;
+  name: string | null;
+  type: string;
+  size: number | null;
+  disposition: string | null;
+  cid: string | null;
+  charset: string | null;
+};
 
 export interface ImapMessageLocation {
   accountId: string;
@@ -314,10 +326,25 @@ export class AttentionRelay {
 
   async body(location: ImapMessageLocation, background = false, onDispatch?: (mode: DispatchMode) => void): Promise<RelayMessageBody> {
     const lane = background ? 'prefetch' : 'bodies';
-    const body = await this.batchedJson<{ text: string; html?: string }>(lane, location.accountId, {
+    const body = await this.batchedJson<{ text: string; html?: string; attachments?: WireAttachment[] }>(lane, location.accountId, {
       method: 'GET', path: messagePath(location),
     }, onDispatch);
-    return { text: body.text, html: body.html ?? '' };
+    return { text: body.text, html: body.html ?? '', ...(Array.isArray(body.attachments) ? {
+      attachments: body.attachments.map(({ partId, name, type, size, disposition, cid, charset }) => ({
+        part_id: partId, blob_id: partId, name, mime_type: type, size, disposition, cid, charset,
+      })),
+    } : {}) };
+  }
+
+  async attachment(location: ImapMessageLocation, part: string, {
+    type = 'application/octet-stream', maxBytes, truncateAtMaxBytes, signal,
+  }: { type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean; signal?: AbortSignal } = {}) {
+    const response = await this.request(messagePath(location, `/attachments/${encodeURIComponent(part)}`), { signal });
+    const blob = await response.blob();
+    if (maxBytes != null && !truncateAtMaxBytes && blob.size > maxBytes) {
+      throw Object.assign(new Error('This attachment exceeds the download limit.'), { type: 'tooLarge' });
+    }
+    return blob.slice(0, maxBytes, type);
   }
 
   async mutate(location: ImapMessageLocation, action: ImapAttentionAction): Promise<

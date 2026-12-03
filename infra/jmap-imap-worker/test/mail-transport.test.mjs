@@ -78,10 +78,27 @@ const sample = [
   '',
 ].join('\r\n');
 
+const mimeParts = {
+  '1.1': 'H=E9llo',
+  '1.2': '<p>Hello <img src="cid:logo@example.test"></p>',
+  '2': 'bG9nbw==',
+  '3': 'bGF6eQ==',
+  '1.1.MIME': 'Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n',
+  '1.2.MIME': 'Content-Type: text/html\r\n',
+  '2.MIME': 'Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <logo@example.test>\r\n',
+  '3.MIME': 'Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="letter.pdf"\r\n',
+};
+const mimeStructure = [
+  '(("TEXT" "PLAIN" ("CHARSET" "ISO-8859-1") NIL NIL "QUOTED-PRINTABLE" 7 1)',
+  `("TEXT" "HTML" NIL NIL NIL "7BIT" ${mimeParts['1.2'].length} 1) "ALTERNATIVE")`,
+  '("IMAGE" "PNG" NIL "<logo@example.test>" NIL "BASE64" 8 NIL ("INLINE" NIL))',
+  '("APPLICATION" "PDF" NIL NIL NIL "BASE64" 8 NIL ("ATTACHMENT" ("FILENAME" "letter.pdf"))) "MIXED"',
+].join('');
+
 function makeImapSocket({
   mailboxSize = 1, trash = false, junk = false, archive = true, supportsMove = true, oauth = false, gmail = false,
   keywordsAllowed = true, rejectLabelUpdate = false, omitKeywordFetch = false, stall = () => false, additionalUid, rejectFlagUid,
-  keepSourceAfterMove = false, archiveStore = 'apply',
+  keepSourceAfterMove = false, archiveStore = 'apply', mime = false,
 } = {}) {
   const calls = [];
   const sockets = [];
@@ -196,13 +213,21 @@ function makeImapSocket({
           if (requested && !requested.includes(uid)) continue;
           if (/BODY\.PEEK\[\]<0\./i.test(command)) {
             write(`* 1 FETCH (UID ${uid} BODY[]<0> {${encoder.encode(sample).byteLength}}\r\n${sample})\r\n`);
+          } else if (mime && /BODY\.PEEK\[\d/i.test(command)) {
+            const parts = [...command.matchAll(/BODY\.PEEK\[([\d.]+(?:MIME)?)\]<0\.\d+>/gi)].map(([, key]) => {
+              const content = mimeParts[key.toUpperCase()];
+              return `BODY[${key}]<0> {${encoder.encode(content).byteLength}}\r\n${content}`;
+            });
+            write(`* 1 FETCH (UID ${uid} ${parts.join(' ')})\r\n`);
           } else {
             const date = '"Fri, 20 Nov 2026 00:00:00 +0000"';
             const from = '(("Alice" NIL "alice" "example.test"))';
             const to = '((NIL NIL "me" "example.test"))';
             const envelope = `(${date} "A test message" ${from} NIL NIL ${to} NIL NIL "<first@example.test>" "<reply@example.test>")`;
             const gmailLabels = /X-GM-LABELS/.test(command) ? ` X-GM-LABELS (${[...labels].map((label) => JSON.stringify(label)).join(' ')})` : '';
-            write(`* 1 FETCH (UID ${uid} FLAGS (${[...currentFlags].join(' ')}) INTERNALDATE "20-Nov-2026 00:00:00 +0000" RFC822.SIZE ${encoder.encode(sample).byteLength} ENVELOPE ${envelope}${gmailLabels})\r\n`);
+            const structure = mime && /BODYSTRUCTURE/.test(command) ? ` BODYSTRUCTURE (${mimeStructure})` : '';
+            const size = mime ? 10 * 1024 * 1024 : encoder.encode(sample).byteLength;
+            write(`* 1 FETCH (UID ${uid} FLAGS (${[...currentFlags].join(' ')}) INTERNALDATE "20-Nov-2026 00:00:00 +0000" RFC822.SIZE ${size} ENVELOPE ${envelope}${gmailLabels}${structure})\r\n`);
           }
         }
         ok();
@@ -437,6 +462,24 @@ test('batched bodies share one selected mailbox and preserve missing and oversiz
   assert.equal(fixture.calls.filter((line) => / EXAMINE /.test(line)).length, 1);
   assert.equal(fixture.calls.filter((line) => / UID FETCH 44,56,99 /.test(line)).length, 1);
   assert.equal(fixture.calls.filter((line) => /BODY\.PEEK\[\]</.test(line)).length, 1);
+});
+
+test('reads MIME alternatives without downloading file attachments and fetches one requested attachment', async () => {
+  const fixture = makeImapSocket({ mime: true });
+  const transport = createMailTransport(fixture.connect);
+  const body = await transport.readMessage(account, 'INBOX', '7', 44);
+  assert.equal(body.text.trim(), 'Héllo');
+  assert.equal(body.html.trim(), mimeParts['1.2']);
+  assert.deepEqual(body.attachments.map(({ partId, name, cid }) => [partId, name, cid]), [
+    ['2', null, '<logo@example.test>'], ['3', 'letter.pdf', null],
+  ]);
+  assert.equal(fixture.calls.filter((line) => /BODY\.PEEK\[1\.[12]\]/i.test(line)).length, 1);
+  assert.equal(fixture.calls.some((line) => /BODY\.PEEK\[(?:[23])?\]/i.test(line)), false);
+  await assert.rejects(transport.readMessageAttachment(account, 'INBOX', '6', 44, '3'), { code: 'mailbox_changed' });
+  const file = await transport.readMessageAttachment(account, 'INBOX', '7', 44, '3');
+  assert.equal(new TextDecoder().decode(file.content), 'lazy');
+  assert.equal(fixture.calls.filter((line) => /BODY\.PEEK\[3\]/i.test(line)).length, 1);
+  assert.equal(fixture.calls.some((line) => /BODY\.PEEK\[2\]/i.test(line)), false);
 });
 
 test('reports a body while the next body is still waiting on IMAP', { timeout: 3000 }, async () => {

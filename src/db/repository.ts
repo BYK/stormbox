@@ -345,8 +345,14 @@ export class Repository {
     return this.call<void>(DB_RPC.ATTENTION_REMOVE_RELAY_ACCOUNT, { ownerId, id });
   }
 
-  readAttentionImapMessage(ownerId: number, location: ImapMessageLocation, cachedOnly = false) {
-    return this.call<RelayMessageBody | null>(DB_RPC.ATTENTION_BODY, { ownerId, location, cachedOnly });
+  readAttentionImapMessage(ownerId: number, location: ImapMessageLocation, cachedOnly = false, refreshAttachments = false) {
+    return this.call<RelayMessageBody | null>(DB_RPC.ATTENTION_BODY, { ownerId, location, cachedOnly, refreshAttachments });
+  }
+
+  downloadImapAttachment(ownerId: number, location: ImapMessageLocation, part: string, {
+    type, maxBytes, truncateAtMaxBytes, signal,
+  }: { type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean; signal?: AbortSignal }) {
+    return this._call<Blob>(DB_RPC.IMAP_DOWNLOAD_ATTACHMENT, { ownerId, location, part, type, maxBytes, truncateAtMaxBytes }, { signal });
   }
 
   searchImapMail(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal) {

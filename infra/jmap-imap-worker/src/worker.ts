@@ -9,7 +9,7 @@ import { jmap, session, type JmapAccount, type JmapStore } from './jmap';
 import { isTagKeyword } from './keywords';
 import {
   listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
-  readMessage, readMessageSource, runMessageBatch, searchMessages,
+  readMessage, readMessageAttachment, readMessageSource, runMessageBatch, searchMessages,
   type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type MailAccount, type MoveAction,
 } from './mail-transport';
 import {
@@ -437,11 +437,20 @@ async function relay(request: Request, url: URL, env: Env): Promise<Response> {
     return json(await folderWindow(env, account, managed, mailbox, number(url.searchParams.get('limit') ?? '50', 100)));
   }
   const action = parts.length === 5 && Object.hasOwn(MOVE_ROLES, parts[4]) ? parts[4] as MoveAction : null;
-  if (parts.length !== 4 && !action) {
+  const attachmentPart = parts.length === 6 && parts[4] === 'attachments' && /^\d+(?:\.\d+){0,31}$/.test(parts[5]) && parts[5].length <= 128
+    ? parts[5] : undefined;
+  if (parts.length !== 4 && !action && !attachmentPart) {
     throw new HttpError(404, 'not_found');
   }
   const uidValidity = String(number(url.searchParams.get('uidValidity'), 0xffffffff));
   const messageUid = number(uid, 0xffffffff);
+  if (attachmentPart && request.method === 'GET') {
+    const { content } = await readMessageAttachment(account, mailbox, uidValidity, messageUid, attachmentPart);
+    return new Response(content, { headers: {
+      'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream',
+      'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff',
+    } });
+  }
   if (parts.length === 4 && request.method === 'GET') {
     return json(await readMessage(account, mailbox, uidValidity, messageUid));
   }

@@ -29,6 +29,7 @@ function fakeRelay() {
     workBodyGate: undefined as Promise<void> | undefined, homeActionGate: undefined as Promise<void> | undefined,
     actionFailure: 0, actionFailureCode: '', inboxSize: 1, folderSize: 1,
     workBodyFailures: new Map<number, [status: number, code: string]>(),
+    workBodyAttachments: false,
     attemptedPatches: [] as unknown[],
     sends: [] as { url: string; draft: AttentionImapDraft }[] };
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -65,6 +66,7 @@ function fakeRelay() {
       return Response.json({ status: 'submitted', rejected: 1 });
     }
     if (url.includes('/messages/')) {
+      if (url.includes('/attachments/')) return new Response('Lazy attachment bytes');
       if (init.method === 'PATCH') {
         expect(init.credentials).toBe('same-origin');
         const patch = JSON.parse(String(init.body));
@@ -99,7 +101,9 @@ function fakeRelay() {
         }
       }
       const text = `Body from ${url.split('/')[5]}`;
-      return Response.json({ text, html: `<p>${text}</p>` });
+      return Response.json({ text, html: `<p>${text}</p>`, ...(server.workBodyAttachments && url.includes('/work/') ? {
+        attachments: [{ partId: '2', name: 'letter.pdf', type: 'application/pdf', size: 21, disposition: 'attachment', cid: null, charset: null }],
+      } : {}) });
     }
     if (url.includes('/home/') && !server.accountTwoOnline) return Response.json({}, { status: 502 });
     const work = url.includes('/work/');
@@ -594,6 +598,26 @@ describe('Attention cache', () => {
     const upgraded = { text: 'Body from work', html: '<p>Body from work</p>' };
     expect(await handlers[DB_RPC.ATTENTION_BODY](args)).toEqual(upgraded);
     expect(await handlers[DB_RPC.ATTENTION_BODY]({ ...args, cachedOnly: true })).toEqual(upgraded);
+  });
+
+  it('enriches an older cached message with attachment metadata and fetches the file on demand', async () => {
+    const { server, handlers, fetcher } = fakeRelay();
+    const args = { ownerId, location: workMessage };
+    const base = { text: 'Body from work', html: '<p>Body from work</p>' };
+    await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });
+    expect(await handlers[DB_RPC.ATTENTION_BODY](args)).toEqual(base);
+    server.online = false;
+    expect(await handlers[DB_RPC.ATTENTION_BODY]({ ...args, cachedOnly: true })).toEqual(base);
+    server.online = true;
+    server.workBodyAttachments = true;
+    const enhanced = await handlers[DB_RPC.ATTENTION_BODY]({ ...args, refreshAttachments: true });
+    expect(enhanced).toMatchObject({ ...base, attachments: [{ part_id: '2', name: 'letter.pdf', mime_type: 'application/pdf' }] });
+    expect(await handlers[DB_RPC.ATTENTION_BODY]({ ...args, cachedOnly: true })).toEqual(enhanced);
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/attachments/'))).toHaveLength(0);
+    const file = await handlers[DB_RPC.IMAP_DOWNLOAD_ATTACHMENT]({ ...args, part: '2', type: 'application/pdf' });
+    expect(file.type).toBe('application/pdf');
+    expect(await file.text()).toBe('Lazy attachment bytes');
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/attachments/'))).toHaveLength(1);
   });
 
   it('shows the account when its first Inbox fetch fails and clears the error on recovery', async () => {

@@ -281,8 +281,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
 
   type BodyKey = [ownerId: number, accountId: string, mailbox: string, uidValidity: string, uid: number];
 
-  function readBody(ownerId: number, location: ImapMessageLocation, { cachedOnly = false, background = false, writes, priority }: {
-    cachedOnly?: boolean; background?: boolean; writes?: Set<BodyRead>; priority?: number;
+  function readBody(ownerId: number, location: ImapMessageLocation, { cachedOnly = false, background = false, writes, priority, refreshAttachments = false }: {
+    cachedOnly?: boolean; background?: boolean; writes?: Set<BodyRead>; priority?: number; refreshAttachments?: boolean;
   } = {}): Promise<RelayMessageBody | null> {
     const { accountId, mailbox, uidValidity, uid } = location;
     const key: BodyKey = [ownerId, accountId, mailbox, uidValidity, uid];
@@ -298,7 +298,7 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     // requests are read-only and cache the same UIDVALIDITY-scoped body.
     const read: BodyRead = { background, saved: false, priority, phase: 'cache' };
     writes?.add(read);
-    const pending = downloadBody(location, key, version, read).finally(() => {
+    const pending = downloadBody(location, key, version, read, refreshAttachments).finally(() => {
       if (bodyReads.get(identity)?.pending === pending) bodyReads.delete(identity);
     });
     bodyReads.set(identity, { read, pending });
@@ -307,7 +307,7 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
 
   async function readCachedBody(key: BodyKey, foreground = false): Promise<RelayMessageBody | null> {
     const record = await engine.get(
-      `SELECT body_text, body_html, cached_at FROM attention_imap_bodies WHERE owner_account_id = ?
+      `SELECT body_text, body_html, attachments_json, cached_at FROM attention_imap_bodies WHERE owner_account_id = ?
        AND relay_id = ? AND mailbox = ? AND uid_validity = ? AND uid = ?`, key,
     );
     const now = Date.now();
@@ -318,13 +318,14 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     }
     return record ? {
       text: String(record.body_text), html: record.body_html == null ? null : String(record.body_html),
+      ...(record.attachments_json == null ? {} : { attachments: JSON.parse(String(record.attachments_json)) }),
     } : null;
   }
 
-  async function downloadBody(location: ImapMessageLocation, key: BodyKey, version: number, read: BodyRead) {
+  async function downloadBody(location: ImapMessageLocation, key: BodyKey, version: number, read: BodyRead, refreshAttachments: boolean) {
     const [ownerId, accountId, mailbox] = key;
     const cached = await readCachedBody(key, !read.background);
-    if (cached?.html != null) return cached;
+    if (cached?.html != null && (!refreshAttachments || cached.attachments)) return cached;
     const snapshot = await engine.get(
       `SELECT 1 FROM ${folderTable(mailbox)} WHERE owner_account_id = ?
        AND relay_id = ? AND mailbox = ? AND uid_validity = ?
@@ -337,7 +338,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     try {
       read.phase = 'queued';
       const downloaded = await relay.body(location, read.background, (mode) => { read.phase = mode; });
-      body = { text: downloaded.text.slice(0, BODY_CHARACTERS), html: downloaded.html ?? '' };
+      body = { ...downloaded, text: downloaded.text.slice(0, BODY_CHARACTERS), html: downloaded.html ?? '' };
+      if (refreshAttachments) body.attachments ??= [];
     } catch (cause) {
       if (cached && !read.background) return cached;
       throw cause;
@@ -346,17 +348,19 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       if (version !== settingsVersion(ownerId)) return false;
       const result = await tx.run(
         `INSERT INTO attention_imap_bodies
-           (owner_account_id, relay_id, mailbox, uid_validity, uid, body_text, body_html, cached_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+           (owner_account_id, relay_id, mailbox, uid_validity, uid, body_text, body_html, cached_at, attachments_json)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE EXISTS (
            SELECT 1 FROM ${folderTable(mailbox)} WHERE owner_account_id = ? AND relay_id = ?
              AND mailbox = ? AND uid_validity = ?
              AND EXISTS (SELECT 1 FROM json_each(messages_json) WHERE json_extract(value, '$.uid') = ?)
          ) OR EXISTS (SELECT 1 FROM imap_search_messages WHERE ${IMAP_SEARCH_LOCATION})
          ON CONFLICT (owner_account_id, relay_id, mailbox, uid_validity, uid) DO UPDATE SET
-           body_text = excluded.body_text, body_html = excluded.body_html, cached_at = excluded.cached_at
-         WHERE attention_imap_bodies.body_html IS NULL`,
-        [...key, body.text, body.html, read.background ? read.priority ?? 0 : Date.now(), ...key, ...key],
+           body_text = excluded.body_text, body_html = excluded.body_html, cached_at = excluded.cached_at, attachments_json = excluded.attachments_json
+         WHERE attention_imap_bodies.body_html IS NULL
+           OR (attention_imap_bodies.attachments_json IS NULL AND excluded.attachments_json IS NOT NULL)`,
+        [...key, body.text, body.html, read.background ? read.priority ?? 0 : Date.now(),
+          body.attachments ? JSON.stringify(body.attachments) : null, ...key, ...key],
       );
       if (!read.background && result.changes > 0) await pruneBodies(tx, ownerId, accountId);
       return result.changes > 0;
@@ -380,7 +384,7 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     return db.all(`DELETE FROM attention_imap_bodies WHERE rowid IN (
            SELECT rowid FROM (
              SELECT rowid, ROW_NUMBER() OVER newest AS position,
-                    SUM(octet_length(body_text) + COALESCE(octet_length(body_html), 0)) OVER newest AS total_bytes
+                    SUM(octet_length(body_text) + COALESCE(octet_length(body_html), 0) + COALESCE(octet_length(attachments_json), 0)) OVER newest AS total_bytes
              FROM attention_imap_bodies WHERE owner_account_id = ? AND relay_id = ?
              WINDOW newest AS (ORDER BY cached_at DESC, rowid DESC)
            ) WHERE position > ? OR total_bytes > ?
@@ -1135,7 +1139,12 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
         broadcaster.touch(TABLE_FAMILIES.MUTATIONS);
         notifyMutation(ownerId);
       }),
-    [DB_RPC.ATTENTION_BODY]: async ({ ownerId, location, cachedOnly = false }) => readBody(ownerId, location, { cachedOnly }),
+    [DB_RPC.ATTENTION_BODY]: async ({ ownerId, location, cachedOnly = false, refreshAttachments = false }) =>
+      readBody(ownerId, location, { cachedOnly, refreshAttachments }),
+    [DB_RPC.IMAP_DOWNLOAD_ATTACHMENT]: async ({ ownerId, location, part, type, maxBytes, truncateAtMaxBytes }, { signal }: RpcHandlerContext = {}) => {
+      await requirePairing(ownerId);
+      return relay.attachment(location, part, { type, maxBytes, truncateAtMaxBytes, signal });
+    },
     [DB_RPC.ATTENTION_ENQUEUE_IMAP_ACTION]: async ({ ownerId, location, action, undoable = false, undoExpiresAt = undefined }) =>
       enqueueImapActions(ownerId, [{ location, action }], { undoable: undoable === true, undoExpiresAt }),
     [DB_RPC.ATTENTION_ENQUEUE_IMAP_ACTIONS]: async ({ ownerId, requests, undoable = false, undoExpiresAt = undefined }) =>

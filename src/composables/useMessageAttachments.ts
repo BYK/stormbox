@@ -47,11 +47,17 @@ interface MessageAttachmentDependencies {
 }
 
 interface UseMessageAttachmentsOptions {
-  messageId: Ref<number | null>;
+  messageId: Ref<number | string | null>;
   accountId: ComputedRef<number | null> | Ref<number | null>;
   attachments: ComputedRef<BodyAttachmentRow[]> | Ref<BodyAttachmentRow[]>;
   resolvedCidPartIds: Ref<ReadonlySet<string>>;
   cidResolutionSettled: Ref<boolean>;
+  imapDownload?: ComputedRef<((part: string, options: {
+    type?: string;
+    maxBytes?: number;
+    truncateAtMaxBytes?: boolean;
+    signal?: AbortSignal;
+  }) => Promise<Blob>) | undefined>;
 }
 
 function attachmentKey(part: BodyAttachmentRow): string {
@@ -172,6 +178,7 @@ export function useMessageAttachments(
       generation,
       messageId: transferMessageId,
       accountId: transferAccountId,
+      imapDownload: options.imapDownload?.value,
     };
   }
 
@@ -180,7 +187,7 @@ export function useMessageAttachments(
       && context.messageId != null
       && context.messageId === transferMessageId
       && context.messageId === options.messageId.value
-      && context.accountId != null
+      && (context.imapDownload != null || context.accountId != null)
       && context.accountId === transferAccountId
       && (
         options.accountId.value == null
@@ -213,7 +220,7 @@ export function useMessageAttachments(
     const context = operationContext();
     if (
       context.messageId == null
-      || context.accountId == null
+      || (context.accountId == null && !context.imapDownload)
       || !state.part.blob_id
       || state.pending != null
     ) {
@@ -227,11 +234,14 @@ export function useMessageAttachments(
     state.error = null;
     state.failedAction = null;
     try {
-      const repository = await getRepository();
+      const repository = context.imapDownload ? undefined : await getRepository();
       if (!isCurrent(context)) return null;
-      const blob = await repository.downloadAttachment(context.accountId, {
+      const type = state.part.mime_type || 'application/octet-stream';
+      const blob = context.imapDownload ? await context.imapDownload(state.part.blob_id, {
+        type, maxBytes, truncateAtMaxBytes, signal: controller.signal,
+      }) : await repository!.downloadAttachment(context.accountId!, {
         blobId: state.part.blob_id,
-        type: state.part.mime_type || 'application/octet-stream',
+        type,
         name: state.part.name || 'attachment',
         ...(maxBytes == null ? {} : { maxBytes }),
         ...(truncateAtMaxBytes ? { truncateAtMaxBytes: true } : {}),
@@ -479,6 +489,7 @@ export function useMessageAttachments(
   }
 
   function scheduleAutoPreviews(): void {
+    if (options.imapDownload?.value) return;
     const run = (autoPreviewRun += 1);
     queueMicrotask(() => {
       if (run === autoPreviewRun) void runAutoPreviews(run);

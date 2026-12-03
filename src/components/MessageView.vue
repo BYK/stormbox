@@ -32,6 +32,7 @@ import { useAuthStore } from '../stores/auth-store';
 import { useComposeStore } from '../stores/compose-store';
 import { useMailStore } from '../stores/mail-store';
 import { useSettingsStore } from '../stores/settings-store';
+import type { Repository } from '../db/repository';
 import type { ImapAttentionAction, RelayMessageBody } from '../sync/backends/imap/attention-relay';
 import type { MessageBody, MessageRow } from '../types/db';
 import type { MessageAddress } from '../utils/reply';
@@ -40,6 +41,7 @@ import {
   BODY_THEME_COLORS,
   BOLT_BODY_BACKGROUND,
   IFRAME_SANDBOX,
+  buildInlineImageDataUrl,
   buildMessageSrcDoc,
   isInlineImageType,
   normalizeContentId,
@@ -47,6 +49,8 @@ import {
   sanitizeMessageDocument,
   sanitizeMessageHtml,
 } from '../utils/message-html';
+import { canDecodeRasterBlob, hasMatchingRasterSignature, MAX_RASTER_PREVIEW_BYTES } from '../utils/attachment-presentation';
+import { bytesToBase64 } from '../utils/inline-images';
 import { adaptHtmlForDarkMode } from '../utils/dark-email';
 import { formatAddressList } from '../utils/address-parse';
 import { closeContainingDropdown } from '../utils/dropdown';
@@ -111,6 +115,7 @@ const props = withDefaults(defineProps<{
     canJunk?: boolean;
     canTrash?: boolean;
     body?: RelayMessageBody;
+    downloadAttachment?: (part: string, options: Parameters<Repository['downloadImapAttachment']>[3]) => Promise<Blob>;
     bodyError?: string;
     retrying?: boolean;
     preview?: string | null;
@@ -239,7 +244,7 @@ const imapBody = computed(() => props.imap?.body);
 const body = computed(() => {
   if (!isImap.value) return props.jmap ? props.jmap.body : mailStore.messageBody;
   const source = imapBody.value;
-  return source ? { text: source.text, html: source.html ?? '', attachments: [] } : null;
+  return source ? { text: source.text, html: source.html ?? '', attachments: source.attachments ?? [] } : null;
 });
 // null while the body is still loading; a (possibly empty) object once the
 // load completes. Used to show the loading placeholder only while loading,
@@ -379,11 +384,12 @@ const {
   download: downloadAttachment,
   retry: retryAttachment,
 } = useMessageAttachments({
-  messageId: selectedMessageId,
+  messageId: viewMessageId,
   accountId: messageAccountId,
   attachments: attachmentParts,
   resolvedCidPartIds,
   cidResolutionSettled,
+  imapDownload: computed(() => props.imap?.downloadAttachment),
 });
 
 /**
@@ -441,7 +447,7 @@ function applyHtmlSrcDoc(html, colorScheme) {
 // parts that (a) belong to this message, (b) are an allowed raster image
 // type, and (c) are actually referenced by the body. Any other cid is
 // left untouched — it renders broken and never triggers a request.
-function resolveCidImageUrls(next) {
+function resolveCidImageUrls(next, signal?: AbortSignal) {
   const urls = new Map<string, string>();
   const partIds = new Set<string>();
   const html = next?.html;
@@ -454,20 +460,23 @@ function resolveCidImageUrls(next) {
     return !!cid
       && !!blobId
       && isInlineImageType(part?.mime_type)
+      && (!props.imap || part?.size == null || part.size <= MAX_RASTER_PREVIEW_BYTES)
       && referenced.has(cid);
   });
   if (candidates.length === 0) return { urls, partIds };
 
   const accountId = message.value?.account_id ?? null;
+  const imapDownload = props.imap?.downloadAttachment;
   return (async () => {
     for (const part of candidates) {
+      if (signal?.aborted) break;
       const cid = normalizeContentId(part.cid);
-      const url = await mailStore.loadInlineImageUrl(
-        part.blob_id,
-        part.mime_type,
-        part.name,
-        accountId,
-      );
+      const url = imapDownload
+        ? await imapDownload(part.blob_id, { type: part.mime_type, maxBytes: MAX_RASTER_PREVIEW_BYTES, signal }).then(async (blob) => {
+          if (!await hasMatchingRasterSignature(blob, part.mime_type) || !await canDecodeRasterBlob(blob)) return null;
+          return buildInlineImageDataUrl(bytesToBase64(new Uint8Array(await blob.arrayBuffer())), part.mime_type);
+        }).catch(() => null)
+        : await mailStore.loadInlineImageUrl(part.blob_id, part.mime_type, part.name, accountId);
       if (url) {
         urls.set(cid, url);
         partIds.add(part.part_id);
@@ -477,7 +486,7 @@ function resolveCidImageUrls(next) {
   })();
 }
 
-async function renderHtmlBody(next, colorScheme) {
+async function renderHtmlBody(next, colorScheme, signal: AbortSignal) {
   const myToken = (renderToken += 1);
   resolvedCidPartIds.value = new Set();
   cidResolutionSettled.value = false;
@@ -491,11 +500,15 @@ async function renderHtmlBody(next, colorScheme) {
   // Guard against a newer body/scheme starting to render while we await
   // inline-image blob downloads, so a fast selection change can't paint
   // a stale message.
-  const resolution = resolveCidImageUrls(next);
+  const resolution = resolveCidImageUrls(next, signal);
+  if (props.imap && resolution instanceof Promise) {
+    const html = sanitizeMessageDocument(next.html);
+    applyHtmlSrcDoc(colorScheme === 'dark' ? adaptHtmlForDarkMode(html) : html, colorScheme);
+  }
   const { urls: cidUrls, partIds } = resolution instanceof Promise
     ? await resolution
     : resolution;
-  if (myToken !== renderToken) return;
+  if (myToken !== renderToken || signal.aborted) return;
   // Adapt for dark before building the srcdoc, so the first paint is already
   // dark-correct and never flashes the un-themed email (see dark-email.ts).
   const safeHtml = sanitizeMessageDocument(next.html, cidUrls);
@@ -506,8 +519,10 @@ async function renderHtmlBody(next, colorScheme) {
   applyHtmlSrcDoc(themedHtml, colorScheme);
 }
 
-watch([body, bodyColorScheme], ([next, colorScheme]) => {
-  void renderHtmlBody(next, colorScheme);
+watch([body, bodyColorScheme], ([next, colorScheme], _previous, onCleanup) => {
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  void renderHtmlBody(next, colorScheme, controller.signal);
 }, { immediate: true });
 
 watch(viewMessageId, () => {
@@ -1280,7 +1295,7 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
         </div>
       </div>
       <MessageAttachmentBar
-        :context-key="selectedMessageId"
+        :context-key="viewMessageId"
         :rows="attachmentRows"
         @preview="previewAttachment"
         @download="downloadAttachment"

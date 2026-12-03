@@ -58,6 +58,8 @@ export function useImapReader(
       canSend: account.can_send === true,
       seen: row.seen, flagged: row.flagged, disabled: false,
       body: reading.value.body, bodyError: reading.value.bodyError, retrying: reading.value.retrying,
+      downloadAttachment: (part: string, options: Parameters<Repository['downloadImapAttachment']>[3]) =>
+        repository().downloadImapAttachment(ownerId(), entry.location, part, options),
     };
   });
 
@@ -80,13 +82,16 @@ export function useImapReader(
       const cached = await repo.readAttentionImapMessage(owner, entry.location, true);
       if (!isCurrent()) return;
       next.body = cached ?? next.body;
-      if (next.body?.html != null || !online.value) {
+      const refreshAttachments = Boolean(entry.row.hasAttachments && next.body?.html != null && !next.body.attachments);
+      if ((next.body?.html != null && !refreshAttachments) || !online.value) {
         next.retrying = false;
         next.bodyError = !online.value && !next.body ? 'Reconnect to download this message.' : undefined;
         return;
       }
       next.bodyError = undefined;
-      const body = await repo.readAttentionImapMessage(owner, entry.location);
+      const body = refreshAttachments
+        ? await repo.readAttentionImapMessage(owner, entry.location, false, true)
+        : await repo.readAttentionImapMessage(owner, entry.location);
       if (!isCurrent()) return;
       next.body = body ?? next.body;
       next.retrying = false;
@@ -118,7 +123,7 @@ export function useImapReader(
     clearTimeout(retryTimer);
     const next = reading.value;
     const entry = current.value;
-    if (!entry || !next || next.body?.html != null) return;
+    if (!entry || !next || (next.body?.html != null && (!entry.row.hasAttachments || next.body.attachments))) return;
     if (connected) {
       next.failures = 0;
       void load(entry, next);
