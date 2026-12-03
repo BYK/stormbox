@@ -10,6 +10,9 @@ import { processMutationRow } from '../../../src/sync/backends/jmap/outbox';
 import { OutboxRunner } from '../../../src/sync/backends/jmap/outbox-runner';
 
 let engine: Awaited<ReturnType<typeof bootTestEngine>>;
+const inlinePng = Uint8Array.from(atob(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGO4t3bffwAH/wNJeWVKIgAAAABJRU5ErkJggg==',
+), (character) => character.charCodeAt(0));
 
 beforeEach(async () => {
   engine = await bootTestEngine();
@@ -66,6 +69,7 @@ function fakeRelay() {
       return Response.json({ status: 'submitted', rejected: 1 });
     }
     if (url.includes('/messages/')) {
+      if (url.includes('/attachments/3?')) return new Response(inlinePng);
       if (url.includes('/attachments/')) return new Response('Lazy attachment bytes');
       if (init.method === 'PATCH') {
         expect(init.credentials).toBe('same-origin');
@@ -620,6 +624,24 @@ describe('Attention cache', () => {
     expect(file.type).toBe('application/pdf');
     expect(await file.text()).toBe('Lazy attachment bytes');
     expect(fetcher.mock.calls.filter(([url]) => url.includes('/attachments/'))).toHaveLength(1);
+  });
+
+  it('serves an opened IMAP inline image offline and evicts it with its message body', async () => {
+    const { server, handlers, fetcher } = fakeRelay();
+    const message = { ownerId, location: workMessage };
+    const image = { ...message, part: '3', type: 'image/png', inlineImage: true };
+    await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });
+    await handlers[DB_RPC.ATTENTION_BODY](message);
+    const read = () => handlers[DB_RPC.IMAP_DOWNLOAD_ATTACHMENT](image);
+    expect(new Uint8Array(await (await read()).arrayBuffer())).toEqual(inlinePng);
+
+    server.online = false;
+    expect(new Uint8Array(await (await read()).arrayBuffer())).toEqual(inlinePng);
+    expect(fetcher.mock.calls.filter(([url]) => url.includes('/attachments/3?'))).toHaveLength(1);
+
+    await engine.run('DELETE FROM attention_imap_bodies WHERE relay_id = ?', ['work']);
+    expect(await engine.all('SELECT part_id FROM attention_imap_inline_images')).toEqual([]);
+    await expect(read()).rejects.toThrow('Offline');
   });
 
   it('shows the account when its first Inbox fetch fails and clears the error on recovery', async () => {

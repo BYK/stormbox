@@ -472,7 +472,7 @@ function resolveCidImageUrls(next, signal?: AbortSignal) {
       if (signal?.aborted) break;
       const cid = normalizeContentId(part.cid);
       const url = imapDownload
-        ? await imapDownload(part.blob_id, { type: part.mime_type, maxBytes: MAX_RASTER_PREVIEW_BYTES, signal }).then(async (blob) => {
+        ? await imapDownload(part.blob_id, { type: part.mime_type, inlineImage: true, signal }).then(async (blob) => {
           if (!await hasMatchingRasterSignature(blob, part.mime_type) || !await canDecodeRasterBlob(blob)) return null;
           return buildInlineImageDataUrl(bytesToBase64(new Uint8Array(await blob.arrayBuffer())), part.mime_type);
         }).catch(() => null)

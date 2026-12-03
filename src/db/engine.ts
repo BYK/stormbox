@@ -165,7 +165,9 @@ export class Engine {
         const columns = this.sqlite3.column_names(stmt);
         const row = {};
         for (let i = 0; i < columns.length; i += 1) {
-          row[columns[i]] = this.sqlite3.column(stmt, i);
+          const value = this.sqlite3.column(stmt, i);
+          // SQLite's BLOB view is invalid after the statement advances.
+          row[columns[i]] = value instanceof Uint8Array ? value.slice() : value;
         }
         rows.push(row);
       }

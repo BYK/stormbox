@@ -350,9 +350,10 @@ export class Repository {
   }
 
   downloadImapAttachment(ownerId: number, location: ImapMessageLocation, part: string, {
-    type, maxBytes, truncateAtMaxBytes, signal,
-  }: { type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean; signal?: AbortSignal }) {
-    return this._call<Blob>(DB_RPC.IMAP_DOWNLOAD_ATTACHMENT, { ownerId, location, part, type, maxBytes, truncateAtMaxBytes }, { signal });
+    type, maxBytes, truncateAtMaxBytes, inlineImage, signal,
+  }: { type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean; inlineImage?: boolean; signal?: AbortSignal }) {
+    return this._call<Blob>(DB_RPC.IMAP_DOWNLOAD_ATTACHMENT,
+      { ownerId, location, part, type, maxBytes, truncateAtMaxBytes, inlineImage }, { signal });
   }
 
   searchImapMail(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal) {

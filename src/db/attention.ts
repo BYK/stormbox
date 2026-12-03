@@ -7,7 +7,9 @@ import {
 import { describeImapAction, isImapMove, projectImapAction } from '../sync/backends/imap/project-action';
 import type { BundleState } from '../triage/smart-sort';
 import { equalBundleStates, matchingBundleStates, type BundleStates } from '../triage/bundle-state-edits';
+import { hasMatchingRasterSignature } from '../utils/attachment-presentation';
 import { mailSearchTerms } from '../utils/mail-search-query';
+import { isInlineRasterType, MAX_INLINE_RASTER_BYTES } from '../utils/raster-images';
 import { IMAP_SEARCH_LOCATION, readImapSearchHits, saveImapSearchHits } from './imap-search-cache';
 import type { RpcHandlerContext } from './rpc-dispatch';
 import type { Engine } from './engine';
@@ -55,6 +57,7 @@ const PREFETCH_BATCH_SIZE = 6;
 const PREFETCH_EVICTION_BACKOFF_MS = 30 * 60_000;
 const BODY_CACHE_LIMIT = 100;
 const BODY_CACHE_BYTES = 64 * 1024 * 1024;
+const INLINE_IMAGE_CACHE_BYTES = 32 * 1024 * 1024;
 const BODY_CHARACTERS = 512_000;
 
 function accountSettings({ id, email, name, managed, host, port, mode, user, auth }: RelayAccount): RelayAccount {
@@ -280,6 +283,39 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
   }
 
   type BodyKey = [ownerId: number, accountId: string, mailbox: string, uidValidity: string, uid: number];
+  const bodyKeyMatch = 'owner_account_id = ? AND relay_id = ? AND mailbox = ? AND uid_validity = ? AND uid = ?';
+
+  async function readInlineImage(ownerId: number, location: ImapMessageLocation, part: string, type: string, signal?: AbortSignal) {
+    const bodyKey: BodyKey = [ownerId, location.accountId, location.mailbox, location.uidValidity, location.uid];
+    const key = [...bodyKey, part];
+    const version = settingsVersion(ownerId);
+    const cached = await engine.get(`SELECT data FROM attention_imap_inline_images WHERE ${bodyKeyMatch} AND part_id = ?`, key);
+    signal?.throwIfAborted();
+    if (cached) return new Blob([cached.data], { type });
+
+    await requirePairing(ownerId);
+    const blob = await relay.attachment(location, part, { type, maxBytes: MAX_INLINE_RASTER_BYTES, signal });
+    if (!await hasMatchingRasterSignature(blob, type)) return blob;
+    const data = new Uint8Array(await blob.arrayBuffer());
+    await engine.transaction(async (tx) => {
+      if (signal?.aborted || version !== settingsVersion(ownerId)) return;
+      const saved = await tx.run(`INSERT OR IGNORE INTO attention_imap_inline_images
+        (owner_account_id, relay_id, mailbox, uid_validity, uid, part_id, data)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM attention_imap_bodies WHERE ${bodyKeyMatch})`,
+      [...key, data, ...bodyKey]);
+      if (saved.changes) {
+        await tx.run(`DELETE FROM attention_imap_inline_images WHERE rowid IN (
+          SELECT id FROM (
+            SELECT i.rowid AS id, SUM(length(i.data)) OVER (ORDER BY b.cached_at DESC, i.rowid DESC) AS total_bytes
+            FROM attention_imap_inline_images i JOIN attention_imap_bodies b
+              USING (owner_account_id, relay_id, mailbox, uid_validity, uid)
+            WHERE i.owner_account_id = ? AND i.relay_id = ?
+          ) WHERE total_bytes > ?
+        )`, [ownerId, location.accountId, INLINE_IMAGE_CACHE_BYTES]);
+      }
+    }).catch(() => {});
+    return blob;
+  }
 
   function readBody(ownerId: number, location: ImapMessageLocation, { cachedOnly = false, background = false, writes, priority, refreshAttachments = false }: {
     cachedOnly?: boolean; background?: boolean; writes?: Set<BodyRead>; priority?: number; refreshAttachments?: boolean;
@@ -1140,9 +1176,10 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
       }),
     [DB_RPC.ATTENTION_BODY]: async ({ ownerId, location, cachedOnly = false, refreshAttachments = false }) =>
       readBody(ownerId, location, { cachedOnly, refreshAttachments }),
-    [DB_RPC.IMAP_DOWNLOAD_ATTACHMENT]: async ({ ownerId, location, part, type, maxBytes, truncateAtMaxBytes }: {
-      ownerId: number; location: ImapMessageLocation; part: string; type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean;
+    [DB_RPC.IMAP_DOWNLOAD_ATTACHMENT]: async ({ ownerId, location, part, type, maxBytes, truncateAtMaxBytes, inlineImage }: {
+      ownerId: number; location: ImapMessageLocation; part: string; type?: string; maxBytes?: number; truncateAtMaxBytes?: boolean; inlineImage?: boolean;
     }, { signal }: RpcHandlerContext = {}) => {
+      if (inlineImage && type && isInlineRasterType(type)) return readInlineImage(ownerId, location, part, type, signal);
       await requirePairing(ownerId);
       return relay.attachment(location, part, { type, maxBytes, truncateAtMaxBytes, signal });
     },
