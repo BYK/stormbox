@@ -39,9 +39,31 @@ export class PushSubscriptions extends Registry {
     this.ctx.storage.sql.exec('UPDATE push_pending SET due_at = ?', Date.now());
     await this.alarm();
   }
+  async unmatchedAliasReads() {
+    const sql = this.ctx.storage.sql;
+    sql.exec(\`WITH RECURSIVE aliases(id) AS (
+      SELECT 1 UNION ALL SELECT id + 1 FROM aliases WHERE id < 4096
+    ) INSERT INTO push_notified_aliases SELECT 'lookup-test', 'digest-' || id FROM aliases\`);
+    let reads = 0;
+    this.sql = { exec(query, ...bindings) {
+      const cursor = sql.exec(query, ...bindings);
+      const rows = cursor.toArray();
+      reads += cursor.rowsRead;
+      return { toArray: () => rows };
+    } };
+    try {
+      await this.observeConversations('lookup-test', [['unknown-a', 'unknown-b']]);
+      return reads;
+    } finally {
+      this.sql = sql;
+    }
+  }
 }
 export default { async fetch(request, env) {
     const pathname = new URL(request.url).pathname;
+    if (pathname === '/test/alias-reads') {
+      return Response.json(await env.PUSH_SUBSCRIPTIONS.getByName('lookup-test').unmatchedAliasReads());
+    }
     if (pathname === '/test/flush') {
       await env.PUSH_SUBSCRIPTIONS.getByName('stormbox').flush();
       return new Response(null, { status: 204 });
@@ -115,6 +137,8 @@ export default { async fetch(request, env) {
 
   const configuration = await request('/api/push/config', { paired: false });
   assert.deepEqual(await configuration.json(), { publicKey: vapid.publicKey });
+  const aliasReads = await (await request('/test/alias-reads')).json();
+  assert.ok(Number.isInteger(aliasReads) && aliasReads < 20, `Expected indexed alias lookup, read ${aliasReads} rows.`);
   assert.equal((await request('/api/push/subscriptions', { method: 'POST', body: subscription, paired: false })).status, 401);
   assert.equal((await request('/api/push/subscriptions', {
     method: 'POST', body: { ...subscription, endpoint: 'https://push.example.test/other' },

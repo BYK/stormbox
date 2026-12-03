@@ -371,8 +371,8 @@ export class PushSubscriptions extends DurableObject<PushEnv> {
   }
 
   private isNotifiedConversation(account: string, digests: string): boolean {
-    return this.sql.exec(`SELECT 1 FROM json_each(?) AS alias JOIN push_notified_aliases AS known
-      ON known.account = ? AND known.digest = alias.value LIMIT 1`, digests, account).toArray().length > 0;
+    return this.sql.exec(`SELECT 1 FROM push_notified_aliases
+      WHERE account = ? AND digest IN (SELECT value FROM json_each(?)) LIMIT 1`, account, digests).toArray().length > 0;
   }
 
   private rememberConversation(account: string, digests: string): void {
