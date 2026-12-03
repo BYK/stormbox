@@ -256,7 +256,7 @@ async function fetchSource(client: ImapFlow, uid: number, size: number | undefin
   const reserved = budget ? size || maximum : maximum;
   if (budget) budget.bodyBytes -= reserved;
   const raw = await client.fetchOne(uid, { source: { start: 0, maxLength: reserved + 1 } }, { uid: true });
-  if (!raw || !raw.source) throw new MailTransportError('message_not_found');
+  if (!raw || !raw.source) throw new MailTransportError(client.usable ? 'message_not_found' : 'mail_unavailable');
   if (raw.source.length > reserved) throw new MailTransportError(budget ? 'batch_body_limit' : 'message_too_large');
   if (budget) budget.bodyBytes += reserved - raw.source.length;
   return raw.source;
@@ -327,8 +327,9 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       client?.close();
       client = undefined;
     }
-    async function run<T>(task: (client: ImapFlow) => Promise<T>, timeout: number): Promise<T> {
+    async function run<T>(task: (client: ImapFlow) => Promise<T>, timeout: number, retryRead = false): Promise<T> {
       if (busy) return withClient(account.imap, task, timeout);
+      const deadline = Date.now() + timeout;
       clearTimeout(idle);
       if (client && !client.usable) close();
       const reused = client != null;
@@ -337,18 +338,23 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       try {
         return await beforeDeadline(reused ? task(selected) : selected.connect().then(() => task(selected)), timeout);
       } catch (error) {
+        const failure = connectionError(error);
+        const retry = retryRead && reused && client === selected && failure.code === 'mail_unavailable';
         close();
-        throw connectionError(error);
+        const remaining = deadline - Date.now();
+        if (retry && remaining > 0) return await withClient(account.imap, task, remaining);
+        throw failure;
       } finally {
         busy = false;
         if (client) idle = setTimeout(close, sessionIdleTimeout);
       }
     }
+    const runRead: UseImapClient = (task, timeout) => run(task, timeout, true);
     return {
       runMessageBatch: runSelectedBatch.bind(undefined, run),
-      readMessage: (mailbox: string, uidValidity: string, uid: number) => readMessage(account, mailbox, uidValidity, uid, run),
+      readMessage: (mailbox: string, uidValidity: string, uid: number) => readMessage(account, mailbox, uidValidity, uid, runRead),
       readMessageAttachment: (mailbox: string, uidValidity: string, uid: number, part: string) =>
-        readMessageAttachment(account, mailbox, uidValidity, uid, part, run),
+        readMessageAttachment(account, mailbox, uidValidity, uid, part, runRead),
       close,
     };
   }
@@ -601,13 +607,13 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       const message = await client.fetchOne(uid, { bodyStructure: true }, { uid: true });
       const structure = message ? message.bodyStructure : undefined;
       const attachment = selectedMimeParts(structure).attachments.find(({ partId }) => partId === part);
-      if (!attachment) throw new MailTransportError('message_not_found');
+      if (!attachment) throw new MailTransportError(client.usable ? 'message_not_found' : 'mail_unavailable');
       if ((attachment.size ?? 0) > MAX_ATTACHMENT_BYTES) throw new MailTransportError('message_too_large');
       const section = structure?.childNodes ? part : 'text';
       const response = await client.fetchOne(uid, { bodyParts: fetchPartQueries(section, MAX_ATTACHMENT_BYTES) }, { uid: true });
       const headers = response && (section === 'text' ? response.headers : response.bodyParts?.get(`${section}.mime`));
       const content = response && response.bodyParts?.get(section);
-      if (!headers || !content) throw new MailTransportError('message_not_found');
+      if (!headers || !content) throw new MailTransportError(client.usable ? 'message_not_found' : 'mail_unavailable');
       if (headers.length > MAX_MIME_HEADERS || content.length > MAX_ATTACHMENT_BYTES) throw new MailTransportError('message_too_large');
       if (attachment.size != null && content.length !== attachment.size) throw new MailTransportError('invalid_message');
       // Multipart transfer encodings leave the container's bytes intact.
@@ -627,7 +633,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
   function readMessage(account: MailAccount, mailbox: string, uidValidity: string, uid: number, useClient?: UseImapClient): Promise<ImapMessageBody> {
     return withMailbox(account, mailbox, { readOnly: true, uidValidity }, async (client) => {
       const message = await client.fetchOne(uid, MESSAGE_QUERY, { uid: true });
-      if (!message) throw new MailTransportError('message_not_found');
+      if (!message) throw new MailTransportError(client.usable ? 'message_not_found' : 'mail_unavailable');
       return messageBody(client, mailbox, uidValidity, message);
     }, undefined, useClient);
   }

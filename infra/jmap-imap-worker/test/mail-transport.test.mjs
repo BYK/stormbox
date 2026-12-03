@@ -103,7 +103,7 @@ const multipartAttachmentStructure = [
 function makeImapSocket({
   mailboxSize = 1, trash = false, junk = false, archive = true, supportsMove = true, oauth = false, gmail = false,
   keywordsAllowed = true, rejectLabelUpdate = false, omitKeywordFetch = false, stall = () => false, additionalUid, rejectFlagUid,
-  keepSourceAfterMove = false, archiveStore = 'apply', mime = false,
+  keepSourceAfterMove = false, archiveStore = 'apply', mime = false, disconnect = () => false,
 } = {}) {
   const calls = [];
   const sockets = [];
@@ -120,7 +120,7 @@ function makeImapSocket({
     let current = 'INBOX';
     let authTag;
     const capability = `IMAP4rev1 AUTH=${oauth ? 'XOAUTH2' : 'PLAIN'} UIDPLUS${supportsMove ? ' MOVE' : ''}${gmail ? ' X-GM-EXT-1' : ''}`;
-    const socket = scriptedSocket(`* OK [CAPABILITY ${capability}] fixture ready\r\n`, (line, write) => {
+    const socket = scriptedSocket(`* OK [CAPABILITY ${capability}] fixture ready\r\n`, (line, write, close) => {
       calls.push(line);
       if (authTag) {
         write(`${authTag} OK logged in\r\n`);
@@ -129,6 +129,10 @@ function makeImapSocket({
       }
       const [, tag, command] = /^(\S+) (.*)$/.exec(line) ?? [];
       if (stall(command)) return;
+      if (disconnect(command)) {
+        write('* BYE connection expired\r\n');
+        return close();
+      }
       const ok = (value = 'OK') => write(`${tag} ${value}\r\n`);
       if (command.startsWith('AUTHENTICATE')) {
         authTag = tag;
@@ -576,6 +580,21 @@ test('direct body and attachment reads reuse the same authenticated IMAP connect
     session.close();
   }
   await fixture.sockets[0].closed;
+});
+
+test('a direct body read recovers from a warm connection that disconnects on FETCH', { timeout: 3000 }, async () => {
+  let attempts = 0;
+  const fixture = makeImapSocket({ additionalUid: 56, disconnect: (command) => /^UID FETCH 56 /.test(command) && ++attempts === 1 });
+  const session = createMailTransport(fixture.connect).createImapSession(account);
+  try {
+    assert.match((await session.readMessage('INBOX', '7', 44)).text, /Hi from IMAP!/);
+    assert.match((await session.readMessage('INBOX', '7', 56)).text, /Hi from IMAP!/);
+    assert.equal(fixture.connections(), 2);
+    assert.equal(fixture.calls.filter((line) => / UID FETCH 56 .*ENVELOPE/.test(line)).length, 2);
+  } finally {
+    session.close();
+  }
+  await Promise.all(fixture.sockets.map(({ closed }) => closed));
 });
 
 test('a foreground read bypasses a busy session and a timed-out session reconnects', { timeout: 3000 }, async () => {
