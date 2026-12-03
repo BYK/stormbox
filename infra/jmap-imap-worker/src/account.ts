@@ -459,6 +459,11 @@ export class AccountState extends DurableObject<Env> {
   }
 
   reconcile(snapshots: MailboxSnapshot[], options: ReconcileOptions = {}): AccountSnapshot {
+    this.applyMailboxSnapshots(snapshots, options);
+    return this.snapshot();
+  }
+
+  private applyMailboxSnapshots(snapshots: MailboxSnapshot[], options: ReconcileOptions): void {
     this.ctx.storage.transactionSync(() => {
       if (options.generation !== undefined) {
         if (options.generation <= this.getState('applied_generation')) return;
@@ -478,7 +483,6 @@ export class AccountState extends DurableObject<Env> {
       for (const snapshot of snapshots) this.saveMailbox(snapshot, changes);
       this.recordChanges(changes);
     });
-    return this.snapshot();
   }
 
   changes(sinceState: string, type: ObjectKind, maxChanges?: number): ChangePage | null {
@@ -801,7 +805,7 @@ export class AccountState extends DurableObject<Env> {
     const pending = this.readFolder(account, path, PER_FOLDER_WINDOW);
     const window = await pending.window;
     if (this.forgotten) return;
-    this.reconcile([{
+    this.applyMailboxSnapshots([{
       path, name: previous ? String(previous.name) : 'Inbox', role: 'inbox',
       delimiter: previous?.delimiter == null ? null : String(previous.delimiter),
       uidValidity: window.uidValidity, total: window.total, complete: window.complete, minUid: window.minUid,

@@ -148,3 +148,17 @@ test('a push poll shares a live Inbox read and schedules the next alarm after tr
   assert.deepEqual(await live, { error: 'mail_timeout' });
   assert.equal(alarmWrites(), 2);
 });
+
+test('a successful push poll updates the Inbox cache without reading the account snapshot', async (t) => {
+  const { store, alarmWrites } = fixture(t, { listMessages: async () => window });
+  const snapshot = t.mock.method(store, 'snapshot');
+  await store.watch(60);
+  await store.alarm();
+
+  assert.equal(snapshot.mock.callCount(), 0);
+  const saved = store.snapshot();
+  assert.equal(saved.total, 1);
+  assert.equal(saved.messages[0].uid, message.uid);
+  assert.equal(saved.mailboxes[0].role, 'inbox');
+  assert.equal(alarmWrites(), 2);
+});
