@@ -495,6 +495,40 @@ test('reports a body while the next body is still waiting on IMAP', { timeout: 3
   assert.deepEqual((await batch)[1], { error: 'mail_timeout' });
 });
 
+test('consecutive mailbox groups within one batch share a connection and preserve UID validity checks', async () => {
+  const fixture = makeImapSocket();
+  const transport = createMailTransport(fixture.connect);
+  const session = transport.createImapBatchSession(account);
+  const read = (mailbox, validity) => session.runMessageBatch(mailbox, validity, [{ uid: 44, type: 'read' }], { bodyBytes: 4096 });
+  try {
+    assert.match((await read('INBOX', '7'))[0].value.text, /Hi from IMAP!/);
+    assert.match((await read('Archive', '7'))[0].value.text, /Hi from IMAP!/);
+    assert.deepEqual(await read('INBOX', '6'), [{ error: 'mailbox_changed' }]);
+    assert.equal(fixture.connections(), 1);
+    assert.equal(fixture.calls.filter((line) => / EXAMINE /.test(line)).length, 3);
+    assert.equal(fixture.calls.filter((line) => / UID FETCH .*ENVELOPE/.test(line)).length, 2);
+  } finally {
+    session.close();
+  }
+  await fixture.sockets[0].closed;
+});
+
+test('an idle batch connection closes and a later group reconnects', { timeout: 3000 }, async () => {
+  const fixture = makeImapSocket();
+  const transport = createMailTransport(fixture.connect, { batchIdleTimeout: 50 });
+  const session = transport.createImapBatchSession(account);
+  const read = () => session.runMessageBatch('INBOX', '7', [{ uid: 44, type: 'read' }], { bodyBytes: 4096 });
+  try {
+    assert.match((await read())[0].value.text, /Hi from IMAP!/);
+    await fixture.sockets[0].closed;
+    assert.match((await read())[0].value.text, /Hi from IMAP!/);
+    assert.equal(fixture.connections(), 2);
+  } finally {
+    session.close();
+  }
+  await fixture.sockets[1].closed;
+});
+
 test('a batch groups compatible flags by UID and preserves a later conflicting write', async () => {
   const fixture = makeImapSocket({ additionalUid: 56 });
   const transport = createMailTransport(fixture.connect);

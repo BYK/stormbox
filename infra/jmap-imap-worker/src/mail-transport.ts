@@ -121,6 +121,7 @@ export type ImapBatchOperation = { uid: number } & (
 );
 export interface ImapBatchBudget { bodyBytes: number }
 type ImapBatchResult = { value: unknown } | { error: MailTransportErrorCode };
+type UseImapClient = <T>(task: (client: ImapFlow) => Promise<T>, timeout: number) => Promise<T>;
 
 export interface ImapKeywordUpdate extends KeywordChange {
   uid: number;
@@ -270,14 +271,14 @@ function beforeDeadline<T>(operation: Promise<T>, timeout: number): Promise<T> {
 
 export function createMailTransport(openSocket: SmtpConnect = connect, {
   operationTimeout = 15_000, folderTimeout = 6_000, syncTimeout = 20_000, searchFolderTimeout = 12_000,
+  batchIdleTimeout = 2_000,
 } = {}) {
   const transport = createSocketsTransport((address, options) => openSocket(address, {
     secureTransport: options?.secureTransport ?? 'off',
     allowHalfOpen: options?.allowHalfOpen ?? false,
   }));
 
-  async function withClient<T>(options: ImapConnection, task: (client: ImapFlow) => Promise<T>,
-    timeout = operationTimeout): Promise<T> {
+  function makeClient(options: ImapConnection) {
     const useStartTls = options.mode === 'starttls';
     const client = new ImapFlow({
       host: options.host,
@@ -296,15 +297,52 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     });
     // The operation promise reports failures to its caller.
     client.on('error', () => {});
+    return client;
+  }
+
+  function connectionError(error: unknown) {
+    if (error instanceof MailTransportError) return error;
+    return new MailTransportError(error instanceof AuthenticationFailure ? 'authentication_failed' : 'mail_unavailable');
+  }
+
+  async function withClient<T>(options: ImapConnection, task: (client: ImapFlow) => Promise<T>,
+    timeout = operationTimeout): Promise<T> {
+    const client = makeClient(options);
     try {
       return await beforeDeadline(client.connect().then(() => task(client)), timeout);
     } catch (error) {
-      if (error instanceof MailTransportError) throw error;
-      if (error instanceof AuthenticationFailure) throw new MailTransportError('authentication_failed');
-      throw new MailTransportError('mail_unavailable');
+      throw connectionError(error);
     } finally {
       client.close();
     }
+  }
+
+  function createImapBatchSession(account: MailAccount) {
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    let client: ImapFlow | undefined;
+    function close() {
+      clearTimeout(idle);
+      client?.close();
+      client = undefined;
+    }
+    async function run<T>(task: (client: ImapFlow) => Promise<T>, timeout: number): Promise<T> {
+      clearTimeout(idle);
+      if (client && !client.usable) close();
+      const reused = client != null;
+      const selected = client ??= makeClient(account.imap);
+      try {
+        return await beforeDeadline(reused ? task(selected) : selected.connect().then(() => task(selected)), timeout);
+      } catch (error) {
+        close();
+        throw connectionError(error);
+      } finally {
+        if (client) idle = setTimeout(close, batchIdleTimeout);
+      }
+    }
+    return {
+      runMessageBatch: runSelectedBatch.bind(undefined, run),
+      close,
+    };
   }
 
   async function withSelectedMailbox<T>(
@@ -804,7 +842,14 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     });
   }
 
-  async function runMessageBatch(account: MailAccount, mailbox: string, uidValidity: string, operations: ImapBatchOperation[],
+  function runMessageBatch(account: MailAccount, mailbox: string, uidValidity: string, operations: ImapBatchOperation[],
+    budget: ImapBatchBudget, timeout = operationTimeout, deferredWrites = new Set<number>(),
+    onRead?: (position: number, result: ImapBatchResult) => void): Promise<ImapBatchResult[]> {
+    return runSelectedBatch((task, time) => withClient(account.imap, task, time), mailbox, uidValidity, operations,
+      budget, timeout, deferredWrites, onRead);
+  }
+
+  async function runSelectedBatch(useClient: UseImapClient, mailbox: string, uidValidity: string, operations: ImapBatchOperation[],
     budget: ImapBatchBudget, timeout = operationTimeout, deferredWrites = new Set<number>(),
     onRead?: (position: number, result: ImapBatchResult) => void): Promise<ImapBatchResult[]> {
     const outcomes: (ImapBatchResult | undefined)[] = Array.from({ length: operations.length });
@@ -819,7 +864,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       return result;
     }
     try {
-      await withMailbox(account, mailbox, { readOnly, uidValidity }, async (client) => {
+      await useClient((client) => withSelectedMailbox(client, mailbox, { readOnly, uidValidity }, async () => {
         let folders: FolderList | undefined;
         for (let index = 0; index < operations.length && client.usable;) {
           const operation = operations[index];
@@ -863,7 +908,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
           }
           index = end;
         }
-      }, Math.min(timeout, operationTimeout));
+      }), Math.min(timeout, operationTimeout));
     } catch (error) {
       return outcomes.map((result, index) => result ?? record(index, batchError(error)));
     }
@@ -907,9 +952,9 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     }
   }
 
-  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch };
+  return { listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch, createImapBatchSession };
 }
 
 export const {
-  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch,
+  listMailboxes, verifyImapAccount, listMessages, searchMessages, listMailboxWindows, readMessage, readMessageAttachment, readMessagePreviews, readMessageSource, patchMessage, patchMessageTags, patchMailboxKeywords, moveMessage, moveToRole, trashMessage, submitMessage, runMessageBatch, createImapBatchSession,
 } = createMailTransport();

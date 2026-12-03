@@ -8,8 +8,8 @@ import { authorization, consumeSessionAssertion, HttpError, json, matchesToken, 
 import { jmap, session, type JmapAccount, type JmapStore } from './jmap';
 import { isTagKeyword } from './keywords';
 import {
-  listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
-  readMessage, readMessageAttachment, readMessageSource, runMessageBatch, searchMessages,
+  createImapBatchSession, listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
+  readMessage, readMessageAttachment, readMessageSource, searchMessages,
   type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type MailAccount, type MoveAction,
 } from './mail-transport';
 import {
@@ -273,43 +273,49 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
         for (const { index } of queue) report(index, result);
         continue;
       }
-      const deferredWrites = new Map<string, Set<number>>();
-      for (let position = 0; position < queue.length;) {
-        const item = queue[position];
-        let end = position + 1;
-        try {
-          if (item.kind === 'message') {
-            const operations = [item.operation];
-            let next = queue[end];
-            while (next?.kind === 'message' && next.mailbox === item.mailbox && next.uidValidity === item.uidValidity) {
-              operations.push(next.operation);
-              next = queue[++end];
+      const session = createImapBatchSession(account);
+      try {
+        const deferredWrites = new Map<string, Set<number>>();
+        for (let position = 0; position < queue.length;) {
+          const item = queue[position];
+          let end = position + 1;
+          try {
+            if (item.kind === 'message') {
+              const operations = [item.operation];
+              let next = queue[end];
+              while (next?.kind === 'message' && next.mailbox === item.mailbox && next.uidValidity === item.uidValidity) {
+                operations.push(next.operation);
+                next = queue[++end];
+              }
+              const remaining = deadline - Date.now();
+              if (remaining <= 0) throw new MailTransportError('mail_timeout');
+              const containsWrite = operations.some(({ type }) => type !== 'read');
+              const location = JSON.stringify([item.mailbox, item.uidValidity]);
+              const priorFailures = deferredWrites.get(location) ?? new Set<number>();
+              deferredWrites.set(location, priorFailures);
+              const reportOutcome = (offset: number, outcome: Awaited<ReturnType<typeof session.runMessageBatch>>[number]) => {
+                report(queue[position + offset].index, 'error' in outcome
+                  ? errorResult(new MailTransportError(outcome.error)) : { status: 200, body: outcome.value });
+              };
+              const outcomes = await session.runMessageBatch(item.mailbox, item.uidValidity, operations, budget, remaining,
+                priorFailures, reportOutcome)
+                .finally(() => containsWrite ? accountObject(env, account).invalidateFolders(id).catch(() => {}) : undefined);
+              outcomes.forEach((outcome, offset) => reportOutcome(offset, outcome));
+            } else {
+              session.close();
+              const body = item.kind === 'mailboxes'
+                ? await batchRead(async () => ({ mailboxes: await listMailboxes(account, deadline - Date.now()) }), deadline)
+                : await batchRead(() => folderWindow(env, account, managed, item.mailbox, item.limit), deadline);
+              report(item.index, { status: 200, body });
             }
-            const remaining = deadline - Date.now();
-            if (remaining <= 0) throw new MailTransportError('mail_timeout');
-            const containsWrite = operations.some(({ type }) => type !== 'read');
-            const location = JSON.stringify([item.mailbox, item.uidValidity]);
-            const priorFailures = deferredWrites.get(location) ?? new Set<number>();
-            deferredWrites.set(location, priorFailures);
-            const reportOutcome = (offset: number, outcome: Awaited<ReturnType<typeof runMessageBatch>>[number]) => {
-              report(queue[position + offset].index, 'error' in outcome
-                ? errorResult(new MailTransportError(outcome.error)) : { status: 200, body: outcome.value });
-            };
-            const outcomes = await runMessageBatch(account, item.mailbox, item.uidValidity, operations, budget, remaining,
-              priorFailures, reportOutcome)
-              .finally(() => containsWrite ? accountObject(env, account).invalidateFolders(id).catch(() => {}) : undefined);
-            outcomes.forEach((outcome, offset) => reportOutcome(offset, outcome));
-          } else {
-            const body = item.kind === 'mailboxes'
-              ? await batchRead(async () => ({ mailboxes: await listMailboxes(account, deadline - Date.now()) }), deadline)
-              : await batchRead(() => folderWindow(env, account, managed, item.mailbox, item.limit), deadline);
-            report(item.index, { status: 200, body });
+          } catch (error) {
+            const result = errorResult(error);
+            for (let pending = position; pending < end; pending += 1) report(queue[pending].index, result);
           }
-        } catch (error) {
-          const result = errorResult(error);
-          for (let pending = position; pending < end; pending += 1) report(queue[pending].index, result);
+          position = end;
         }
-        position = end;
+      } finally {
+        session.close();
       }
     }
   }
