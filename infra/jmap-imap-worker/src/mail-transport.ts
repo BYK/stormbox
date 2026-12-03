@@ -492,8 +492,6 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     flags: FlagPatch,
   ): Promise<{ uid: number; seen: boolean; flagged: boolean }> {
     return withMailbox(account, mailbox, { readOnly: false, uidValidity }, async (client) => {
-      const before = await client.fetchOne(uid, { flags: true }, { uid: true });
-      if (!before) throw new MailTransportError('message_not_found');
       const { add, remove } = flagChanges(flags);
       if ((add.length && !await client.messageFlagsAdd(uid, add, { uid: true }))
           || (remove.length && !await client.messageFlagsRemove(uid, remove, { uid: true }))) {
@@ -677,13 +675,12 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
   async function patchFlagGroup(client: ImapFlow, uids: number[], flags: FlagPatch): Promise<ImapBatchResult[]> {
     const byUid = { uid: true };
     const query = { flags: true };
-    const initial = await client.fetchAll(uids.join(','), query, byUid);
-    const observed = new Set(initial.map(({ uid }) => uid));
     const { add, remove } = flagChanges(flags);
-    const sequence = uids.filter((uid) => observed.has(uid)).join(',');
-    if (sequence && add.length) await client.messageFlagsAdd(sequence, add, byUid);
-    if (sequence && remove.length) await client.messageFlagsRemove(sequence, remove, byUid);
-    const confirmed = sequence ? await client.fetchAll(sequence, query, byUid) : [];
+    // UID STORE skips missing UIDs. Confirm both existence and flag state with one FETCH.
+    const sequence = uids.join(',');
+    if (add.length) await client.messageFlagsAdd(sequence, add, byUid);
+    if (remove.length) await client.messageFlagsRemove(sequence, remove, byUid);
+    const confirmed = await client.fetchAll(sequence, query, byUid);
     const byMessage = new Map(confirmed.flatMap(({ uid, flags }) => flags ? [[uid, flags] as const] : []));
     const missing = uids.filter((uid) => !byMessage.has(uid));
     const unresolved = missing.length ? await client.search({ uid: missing.join(',') }, byUid).catch(() => false as const) : [];

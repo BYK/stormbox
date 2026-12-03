@@ -453,8 +453,10 @@ test('a batch groups compatible flags by UID and preserves a later conflicting w
   ]);
   const stores = fixture.calls.filter((line) => / UID STORE /.test(line));
   assert.equal(stores.length, 2);
-  assert.match(stores[0], /UID STORE 44,56 \+FLAGS/);
+  assert.match(stores[0], /UID STORE 44,56,99 \+FLAGS/);
   assert.match(stores[1], /UID STORE 44 -FLAGS/);
+  assert.ok(fixture.calls.findIndex((line) => / UID FETCH .*FLAGS/.test(line)) > fixture.calls.indexOf(stores[0]));
+  assert.equal(fixture.calls.filter((line) => / UID FETCH .*FLAGS/.test(line)).length, 2);
   assert.equal(fixture.connections(), 1);
 });
 
@@ -486,7 +488,7 @@ test('batched writes wait behind an unresolved edit to the same UID', async () =
   const result = await transport.runMessageBatch(account, 'INBOX', '7', requests, { bodyBytes: 1024 });
   assert.deepEqual(result, [{ error: 'mail_unavailable' }, { error: 'mail_unavailable' }]);
   assert.equal(fixture.calls.filter((line) => / UID SEARCH UID 44$/.test(line)).length, 1);
-  assert.equal(fixture.calls.filter((line) => / UID STORE /.test(line)).length, 0);
+  assert.equal(fixture.calls.filter((line) => / UID STORE /.test(line)).length, 1);
 });
 
 test('applies compatible JMAP keyword updates in a single batched UID STORE', async () => {
@@ -640,6 +642,8 @@ test('updates flags and moves only to IMAP Trash, with a safe retry after a comp
   assert.deepEqual(await transport.patchMessage(account, 'INBOX', '7', 44, { seen: false }), {
     uid: 44, seen: false, flagged: true,
   });
+  assert.deepEqual(fixture.calls.filter((line) => / UID (?:FETCH|STORE) /.test(line)).map((line) => line.split(' ')[2]),
+    ['STORE', 'FETCH', 'STORE', 'FETCH']);
   assert.equal((await transport.trashMessage(account, 'INBOX', '7', 44)).status, 'moved');
   assert.deepEqual(await transport.trashMessage(account, 'INBOX', '7', 44), { status: 'absent' });
   assert.equal(fixture.calls.filter((line) => / UID MOVE /i.test(line)).length, 1);
