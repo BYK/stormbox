@@ -19,6 +19,7 @@ before(async () => {
       export const listMessages = (...args) => globalThis[Symbol.for('stormbox.test.imap')].listMessages(...args);
       export const listMailboxWindows = (...args) => globalThis[Symbol.for('stormbox.test.imap')].listMailboxWindows(...args);
       export const createImapSession = (...args) => globalThis[Symbol.for('stormbox.test.imap')].createImapSession(...args);
+      export const runMessageBatch = (...args) => globalThis[Symbol.for('stormbox.test.imap')].runMessageBatch(...args);
       export const patchMailboxKeywords = (...args) => globalThis[Symbol.for('stormbox.test.imap')].patchMailboxKeywords(...args);
       export const readMessagePreviews = () => ({});
       export const verifyImapAccount = () => {};
@@ -134,6 +135,31 @@ test('concurrent folder reads share one connection until invalidation after a wr
   assert.equal(reads.length, 3);
   reads[2].resolve(window);
   assert.deepEqual(await retry, window);
+});
+
+test('message writes use their own batch and invalidate concurrent folder reads before acknowledging', async (t) => {
+  const runningFolder = Promise.withResolvers();
+  const operations = [{ uid: 44, type: 'move', role: 'trash' }, { uid: 45, type: 'flags', flags: { seen: true } }];
+  const { store } = fixture(t, {
+    listMessages: () => runningFolder.promise,
+    runMessageBatch: async (connection, mailbox, validity, batch, budget, timeout, deferred) => {
+      assert.equal(connection, account);
+      assert.equal(mailbox, 'INBOX');
+      assert.equal(validity, '1');
+      assert.deepEqual(batch, operations);
+      assert.equal(budget.bodyBytes, 0);
+      assert.equal(timeout, 500);
+      assert.deepEqual([...deferred], [46]);
+      deferred.add(45);
+      return [{ value: { status: 'moved' } }, { error: 'mail_timeout' }];
+    },
+  });
+  const folderRead = store.liveFolder(account, 'INBOX', 50);
+  assert.deepEqual(await store.writeImapMessages(account, 'INBOX', '1', operations, 500, [46]), {
+    outcomes: [{ value: { status: 'moved' } }, { error: 'mail_timeout' }], blocked: [46, 45],
+  });
+  runningFolder.resolve(window);
+  assert.deepEqual(await folderRead, { error: 'incomplete_window' });
 });
 
 test('a slow JMAP refresh leaves cached reads and keyword writes available', { timeout: 3000 }, async (t) => {

@@ -116,11 +116,15 @@ export interface ImapTagPatch {
 
 type FlagPatch = { seen?: boolean; flagged?: boolean };
 
-export type ImapBatchOperation = { uid: number } & (
-  { type: 'read' } | { type: 'flags'; flags: FlagPatch } | { type: 'tags'; tags: ImapTagPatch } | { type: 'move'; role: MoveAction }
+export type ImapWriteOperation = { uid: number } & (
+  { type: 'flags'; flags: FlagPatch } | { type: 'tags'; tags: ImapTagPatch } | { type: 'move'; role: MoveAction }
 );
+export type ImapBatchOperation = { uid: number; type: 'read' } | ImapWriteOperation;
 export interface ImapBatchBudget { bodyBytes: number }
-type ImapBatchResult = { value: unknown } | { error: MailTransportErrorCode };
+type ImapBatchValue = ImapMessageBody
+  | { uid: number; seen: boolean; flagged: boolean; keywords?: string[]; labels?: string[]; tagsApplied?: boolean }
+  | { status: 'moved' | 'absent'; destination?: string; uid?: number | null; uidValidity?: string | null };
+type ImapBatchResult = { value: ImapBatchValue } | { error: MailTransportErrorCode };
 type UseImapClient = <T>(task: (client: ImapFlow) => Promise<T>, timeout: number) => Promise<T>;
 
 export interface ImapKeywordUpdate extends KeywordChange {
@@ -783,7 +787,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
   async function moveSelectedMessage(client: ImapFlow, mailbox: string, uid: number, destination: string) {
     if (mailbox === destination) throw new MailTransportError('same_mailbox');
     if (!client.capabilities.has('MOVE')) throw new MailTransportError('move_not_supported');
-    if (!await client.fetchOne(uid, { uid: true }, { uid: true })) return { status: 'absent' as const };
+    if (!await sourceUidPresent(client, uid)) return { status: 'absent' as const };
     const moved = await client.messageMove(uid, destination, { uid: true });
     if (!moved || await sourceUidPresent(client, uid)) throw new MailTransportError('mail_unavailable');
     return {
@@ -806,7 +810,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
 
   async function archiveGmailFromSelected(client: ImapFlow, uid: number) {
     const byUid = { uid: true };
-    if (!await client.fetchOne(uid, byUid, byUid)) return { status: 'absent' as const };
+    if (!await sourceUidPresent(client, uid)) return { status: 'absent' as const };
     // Gmail archive removes Inbox membership while retaining All Mail and every other label.
     const accepted = await client.messageFlagsRemove(uid, ['\\Inbox'], { ...byUid, useLabels: true });
     const updated = await client.fetchOne(uid, { labels: true }, byUid);
@@ -848,8 +852,8 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     const { add, remove } = flagChanges(flags);
     // UID STORE skips missing UIDs. Confirm both existence and flag state with one FETCH.
     const sequence = uids.join(',');
-    if (add.length) await client.messageFlagsAdd(sequence, add, byUid);
-    if (remove.length) await client.messageFlagsRemove(sequence, remove, byUid);
+    const added = !add.length || await client.messageFlagsAdd(sequence, add, byUid);
+    const removed = !remove.length || await client.messageFlagsRemove(sequence, remove, byUid);
     const confirmed = await client.fetchAll(sequence, query, byUid);
     const byMessage = new Map(confirmed.flatMap(({ uid, flags }) => flags ? [[uid, flags] as const] : []));
     const missing = uids.filter((uid) => !byMessage.has(uid));
@@ -857,6 +861,9 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     return uids.map((uid) => {
       const actual = byMessage.get(uid);
       if (!actual) return { error: !unresolved || unresolved.includes(uid) ? 'mail_unavailable' : 'message_not_found' };
+      if ((!added && add.some((flag) => !actual.has(flag))) || (!removed && remove.some((flag) => actual.has(flag)))) {
+        return { error: 'mail_unavailable' };
+      }
       return { value: { uid, seen: actual.has('\\Seen'), flagged: actual.has('\\Flagged') } };
     });
   }

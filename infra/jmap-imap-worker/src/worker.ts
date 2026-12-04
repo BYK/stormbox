@@ -8,9 +8,10 @@ import { authorization, consumeSessionAssertion, HttpError, json, matchesToken, 
 import { jmap, session, type JmapAccount, type JmapStore } from './jmap';
 import { isTagKeyword } from './keywords';
 import {
-  createImapSession, listMailboxes, MailTransportError, MOVE_ROLES, moveToRole, patchMessage, patchMessageTags,
+  createImapSession, listMailboxes, MailTransportError, MOVE_ROLES,
   readMessage, readMessageAttachment, readMessageSource, searchMessages,
-  type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type MailAccount, type MailTransportErrorCode, type MoveAction,
+  type ImapBatchOperation, type ImapSearchPosition, type ImapTagPatch, type ImapWriteOperation,
+  type MailAccount, type MailTransportErrorCode, type MoveAction,
 } from './mail-transport';
 import {
   getManagedAccount, listManagedAccounts, listManagedIds, managedAccountInput, registerManagedAccount, removeManagedAccount,
@@ -46,6 +47,12 @@ async function readMail<T>(read: () => Promise<{ value: T } | { error: MailTrans
 function readAccountMessage(env: Env, account: MailAccount, mailbox: string, uidValidity: string, uid: number) {
   return readMail(() => accountObject(env, account).readImapMessage(account, mailbox, uidValidity, uid),
     () => readMessage(account, mailbox, uidValidity, uid));
+}
+
+async function writeAccountMessage(env: Env, account: MailAccount, mailbox: string, uidValidity: string, operation: ImapWriteOperation) {
+  const { outcomes: [outcome] } = await accountObject(env, account).writeImapMessages(account, mailbox, uidValidity, [operation]);
+  if ('error' in outcome) throw new MailTransportError(outcome.error);
+  return json(outcome.value);
 }
 
 function makeStore(env: Env, configured: readonly MailAccount[], paired = false): JmapStore {
@@ -292,32 +299,45 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
       }
       const session = createImapSession(account);
       try {
-        const deferredWrites = new Map<string, Set<number>>();
+        const deferredWrites = new Map<string, number[]>();
         for (let position = 0; position < queue.length;) {
           const item = queue[position];
           let end = position + 1;
           try {
             if (item.kind === 'message') {
+              const read = item.operation.type === 'read';
               const operations = [item.operation];
               let next = queue[end];
-              while (next?.kind === 'message' && next.mailbox === item.mailbox && next.uidValidity === item.uidValidity) {
+              while (next?.kind === 'message' && next.mailbox === item.mailbox && next.uidValidity === item.uidValidity
+                && (next.operation.type === 'read') === read) {
                 operations.push(next.operation);
                 next = queue[++end];
               }
               const remaining = deadline - Date.now();
               if (remaining <= 0) throw new MailTransportError('mail_timeout');
-              const containsWrite = operations.some(({ type }) => type !== 'read');
-              const location = JSON.stringify([item.mailbox, item.uidValidity]);
-              const priorFailures = deferredWrites.get(location) ?? new Set<number>();
-              deferredWrites.set(location, priorFailures);
               const reportOutcome = (offset: number, outcome: Awaited<ReturnType<typeof session.runMessageBatch>>[number]) => {
                 report(queue[position + offset].index, 'error' in outcome
                   ? errorResult(new MailTransportError(outcome.error)) : { status: 200, body: outcome.value });
               };
-              const outcomes = await session.runMessageBatch(item.mailbox, item.uidValidity, operations, budget, remaining,
-                priorFailures, reportOutcome)
-                .finally(() => containsWrite ? accountObject(env, account).invalidateFolders(id).catch(() => {}) : undefined);
-              outcomes.forEach((outcome, offset) => reportOutcome(offset, outcome));
+              if (read) {
+                const outcomes = await session.runMessageBatch(item.mailbox, item.uidValidity, operations, budget, remaining,
+                  undefined, reportOutcome);
+                outcomes.forEach((outcome, offset) => reportOutcome(offset, outcome));
+              } else {
+                session.close();
+                const location = JSON.stringify([item.mailbox, item.uidValidity]);
+                const writes = operations.filter((operation) => operation.type !== 'read');
+                const priorFailures = deferredWrites.get(location) ?? [];
+                const { outcomes, blocked } = await accountObject(env, account).writeImapMessages(
+                  account, item.mailbox, item.uidValidity, writes, remaining, priorFailures,
+                ).catch((error) => {
+                  // An interrupted RPC can leave an IMAP write applied without an acknowledgment.
+                  deferredWrites.set(location, [...new Set([...priorFailures, ...writes.map(({ uid }) => uid)])]);
+                  throw error;
+                });
+                deferredWrites.set(location, blocked);
+                outcomes.forEach((outcome, offset) => reportOutcome(offset, outcome));
+              }
             } else {
               session.close();
               const body = item.kind === 'mailboxes'
@@ -482,13 +502,10 @@ async function relay(request: Request, url: URL, env: Env): Promise<Response> {
   }
   if (parts.length === 4 && request.method === 'PATCH') {
     const patch = messagePatch(messageUid, await readJson(request, 65_536));
-    const mutation = patch.type === 'tags' ? patchMessageTags(account, mailbox, uidValidity, messageUid, patch.tags)
-      : patchMessage(account, mailbox, uidValidity, messageUid, patch.flags);
-    return json(await mutation.finally(() => accountObject(env, account).invalidateFolders(id).catch(() => {})));
+    return writeAccountMessage(env, account, mailbox, uidValidity, patch);
   }
   if (action && request.method === 'POST') {
-    const mutation = moveToRole(account, mailbox, uidValidity, messageUid, action);
-    return json(await mutation.finally(() => accountObject(env, account).invalidateFolders(id).catch(() => {})));
+    return writeAccountMessage(env, account, mailbox, uidValidity, { uid: messageUid, type: 'move', role: action });
   }
   throw new HttpError(405, 'method_not_allowed');
 }

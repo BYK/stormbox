@@ -104,6 +104,7 @@ function makeImapSocket({
   mailboxSize = 1, trash = false, junk = false, archive = true, supportsMove = true, oauth = false, gmail = false,
   keywordsAllowed = true, rejectLabelUpdate = false, omitKeywordFetch = false, stall = () => false, additionalUid, rejectFlagUid,
   keepSourceAfterMove = false, archiveStore = 'apply', mime = false, disconnect = () => false,
+  omitUidFetch = false, refuseFlagStore = false,
 } = {}) {
   const calls = [];
   const sockets = [];
@@ -167,6 +168,7 @@ function makeImapSocket({
         if (!keywordsAllowed) write('* OK [PERMANENTFLAGS (\\Seen \\Flagged)] fixture flags\r\n');
         ok(`OK [${command.startsWith('SELECT') ? 'READ-WRITE' : 'READ-ONLY'}] selected`);
       } else if (/^UID STORE [\d,:]+ ([+-])FLAGS/i.test(command)) {
+        if (refuseFlagStore) return ok('NO temporarily refused');
         const [, range, sign, values] = /^UID STORE ([\d,:]+) ([+-])FLAGS(?:\.SILENT)? \((.*)\)/i.exec(command);
         for (const [uid, currentFlags] of flags) {
           if (range.split(',').includes(String(uid))) {
@@ -216,7 +218,8 @@ function makeImapSocket({
         write(`* SEARCH${found.map((uid) => ` ${uid}`).join('')}\r\n`);
         ok();
       } else if (/^(UID )?FETCH /i.test(command)) {
-        if (moved || (omitKeywordFetch && /^UID FETCH [\d,:]+ \(FLAGS UID\)$/i.test(command))) return ok();
+        if (moved || (omitUidFetch && /^UID FETCH 44 \(UID\)$/i.test(command))
+          || (omitKeywordFetch && /^UID FETCH [\d,:]+ \(FLAGS UID\)$/i.test(command))) return ok();
         const requested = /^UID FETCH ([\d,]+) /i.exec(command)?.[1].split(',').map(Number);
         for (const [uid, currentFlags] of flags) {
           if (requested && !requested.includes(uid)) continue;
@@ -655,6 +658,20 @@ test('a grouped STORE returns the actual flags when one requested change is refu
   assert.equal(fixture.calls.filter((line) => / UID STORE 44,56 \+FLAGS/.test(line)).length, 1);
 });
 
+test('a refused flag STORE leaves unconfirmed edits eligible for retry', async () => {
+  const fixture = makeImapSocket({ refuseFlagStore: true, additionalUid: 56 });
+  const transport = createMailTransport(fixture.connect);
+  const deferred = new Set();
+  assert.deepEqual(await transport.runMessageBatch(account, 'INBOX', '7', [
+    { type: 'flags', uid: 44, flags: { seen: true } },
+    { type: 'flags', uid: 56, flags: { seen: true } },
+  ], { bodyBytes: 0 }, undefined, deferred), [
+    { value: { uid: 44, seen: true, flagged: false } },
+    { error: 'mail_unavailable' },
+  ]);
+  assert.deepEqual([...deferred], [56]);
+});
+
 test('batched writes retain confirmed outcomes when the next operation times out', { timeout: 3000 }, async () => {
   const fixture = makeImapSocket({ stall: (command) => /^UID STORE 44 -FLAGS/.test(command) });
   const transport = createMailTransport(fixture.connect, { operationTimeout: 150 });
@@ -743,6 +760,15 @@ test('confirms a Gmail archive if the source UID disappeared despite the STORE r
   const transport = createMailTransport(fixture.connect);
   assert.deepEqual(await transport.moveToRole(account, 'INBOX', '7', 44, 'archive'), { status: 'moved' });
   assert.ok(fixture.calls.some((line) => / UID SEARCH UID 44$/.test(line)));
+});
+
+test('does not report Gmail moves as already applied when a UID-only FETCH omits the message', async () => {
+  for (const action of ['archive', 'trash']) {
+    const fixture = makeImapSocket({ gmail: true, trash: true, omitUidFetch: true });
+    const mailer = createMailTransport(fixture.connect);
+    assert.equal((await mailer.moveToRole(account, 'INBOX', '7', 44, action)).status, 'moved');
+    assert.equal((await mailer.moveToRole(account, 'INBOX', '7', 44, action)).status, 'absent');
+  }
 });
 
 test('moves standard IMAP mail only to a selectable archive or junk role', async () => {
@@ -847,15 +873,18 @@ test('a move acknowledgment without source removal yields a retryable outcome', 
 
 test('a move with a lost source confirmation reconciles on retry without moving again', async () => {
   let moved = false;
+  let lostConfirmation = false;
   const fixture = makeImapSocket({ trash: true, stall(command) {
     if (/^UID MOVE /.test(command)) moved = true;
-    return moved && /^UID SEARCH UID 44$/.test(command);
+    if (!moved || lostConfirmation || !/^UID SEARCH UID 44$/.test(command)) return false;
+    lostConfirmation = true;
+    return true;
   } });
   const transport = createMailTransport(fixture.connect, { operationTimeout: 100 });
   await assert.rejects(transport.trashMessage(account, 'INBOX', '7', 44), { code: 'mail_timeout' });
   assert.deepEqual(await transport.trashMessage(account, 'INBOX', '7', 44), { status: 'absent' });
   assert.equal(fixture.calls.filter((line) => / UID MOVE /.test(line)).length, 1);
-  assert.equal(fixture.calls.filter((line) => / UID SEARCH UID 44$/.test(line)).length, 1);
+  assert.equal(fixture.calls.filter((line) => / UID SEARCH UID 44$/.test(line)).length, 3);
 });
 
 test('requires a Trash role and UID MOVE support', async () => {

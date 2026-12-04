@@ -3,7 +3,7 @@ import { newAttentionNotifications } from './attention-notifications';
 import { mailAccounts, type Env } from './config';
 import { HttpError } from './http';
 import { jmapKeywords, type KeywordError, type KeywordUpdate, type KeywordWriteOutcome } from './keywords';
-import { createImapSession, listMailboxWindows, listMessages, MailTransportError, patchMailboxKeywords, readMessagePreviews, type ImapKeywordResult, type ImapMessage, type ImapWindow, type MailAccount, type MailTransportErrorCode } from './mail-transport';
+import { createImapSession, listMailboxWindows, listMessages, MailTransportError, patchMailboxKeywords, readMessagePreviews, runMessageBatch, type ImapKeywordResult, type ImapMessage, type ImapWindow, type ImapWriteOperation, type MailAccount, type MailTransportErrorCode } from './mail-transport';
 import { getManagedAccount } from './managed-accounts';
 import { hasPushSubscribers, notifyArrival, observePushConversations, pushAttentionStates } from './push';
 
@@ -263,6 +263,22 @@ export class AccountState extends DurableObject<Env> {
 
   readImapAttachment(account: MailAccount, mailbox: string, uidValidity: string, uid: number, part: string) {
     return this.readWithImapSession(account, (session) => session.readMessageAttachment(mailbox, uidValidity, uid, part));
+  }
+
+  async writeImapMessages(account: MailAccount, mailbox: string, uidValidity: string, operations: ImapWriteOperation[],
+    timeout?: number, blocked: number[] = []) {
+    if (this.forgotten || this.ctx.id.name !== account.id) {
+      return { outcomes: operations.map(() => ({ error: 'mail_unavailable' as const })), blocked };
+    }
+    const deferred = new Set(blocked);
+    try {
+      const outcomes = await runMessageBatch(account, mailbox, uidValidity, operations, { bodyBytes: 0 }, timeout, deferred);
+      return { outcomes, blocked: [...deferred] };
+    } finally {
+      if (!this.forgotten) {
+        try { this.markFoldersDirty(); } catch { /* A cache failure cannot invalidate the IMAP outcome. */ }
+      }
+    }
   }
 
   private getState(name: string): number {

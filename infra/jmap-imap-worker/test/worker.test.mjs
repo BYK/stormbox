@@ -30,12 +30,12 @@ before(async () => {
   worker = makeWorker();
 });
 
-function makeWorker(extraBindings = {}, outboundService) {
+function makeWorker(extraBindings = {}, outboundService, accountFixture = '') {
   return new Miniflare(convertV4MiniflareOptions({
-    modules: [{ type: 'ESModule', path: 'worker.mjs', contents: code }],
+    modules: [{ type: 'ESModule', path: 'worker.mjs', contents: code + accountFixture }],
     compatibilityDate: '2026-11-20', compatibilityFlags: ['nodejs_compat'],
     durableObjects: {
-      MAILBOXES: { className: 'AccountState', useSQLite: true },
+      MAILBOXES: { className: accountFixture ? 'TestActionAccount' : 'AccountState', useSQLite: true },
       PUSH_SUBSCRIPTIONS: { className: 'PushSubscriptions', useSQLite: true },
       MANAGED_ACCOUNTS: { className: 'ManagedAccounts', useSQLite: true },
     },
@@ -164,6 +164,43 @@ test('relay batches enforce direct route authorization and return ordered per-it
     { index: 1, status: 400, body: { error: 'invalid_flags' } },
     { index: 0, status: 404, body: { error: 'account_not_found' } },
   ]);
+});
+
+test('direct and batched edits use the account object and block follow-ups after an interrupted write', async (t) => {
+  const relay = makeWorker({}, undefined, `
+    import { DurableObject as TestDurableObject } from 'cloudflare:workers';
+    export class TestActionAccount extends TestDurableObject {
+      writeImapMessages(account, mailbox, validity, operations, _timeout, blocked = []) {
+        if (account.id !== this.ctx.id.name || validity !== '7') throw new Error('Wrong account or generation');
+        const outcomes = operations.map(({ uid, type }) => {
+          if (uid === 44 && !blocked.includes(uid)) throw new Error('Interrupted after Gmail accepted the write');
+          if (blocked.includes(uid)) return { error: 'mail_unavailable' };
+          return { value: type === 'move' ? { status: 'moved', mailbox } : { uid, seen: true, flagged: false } };
+        });
+        return { outcomes, blocked };
+      }
+    }
+  `);
+  t.after(() => relay.dispose());
+  const paired = await relay.dispatchFetch(`${origin}${api}/session`, {
+    method: 'POST', headers: { Origin: origin }, body: JSON.stringify({ assertion: signAssertion(Date.now() + 45_000) }),
+  });
+  const headers = { Origin: origin, Cookie: paired.headers.get('set-cookie').split(';')[0] };
+  const move = (uid, mailbox) => ({ method: 'POST', path: `/accounts/alpha/messages/${uid}/trash?mailbox=${mailbox}&uidValidity=7` });
+  const response = await relay.dispatchFetch(`${origin}${api}/batch`, {
+    method: 'POST', headers, body: JSON.stringify({ requests: [move(44, 'INBOX'), move(45, 'other'), move(44, 'INBOX')] }),
+  });
+  assert.deepEqual((await response.json()).responses, [
+    { status: 502, body: { error: 'gateway_unavailable' } },
+    { status: 200, body: { status: 'moved', mailbox: 'other' } },
+    { status: 502, body: { error: 'mail_unavailable' } },
+  ]);
+  const direct = await relay.dispatchFetch(`${origin}${api}${move(46, 'INBOX').path}`, { method: 'POST', headers });
+  assert.deepEqual(await direct.json(), { status: 'moved', mailbox: 'INBOX' });
+  const patch = await relay.dispatchFetch(`${origin}${api}/accounts/alpha/messages/46?uidValidity=7`, {
+    method: 'PATCH', headers, body: '{"seen":true}',
+  });
+  assert.deepEqual(await patch.json(), { uid: 46, seen: true, flagged: false });
 });
 
 test('generic JMAP requires its bearer token and supports Core/echo', async () => {
