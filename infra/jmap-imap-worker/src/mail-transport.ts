@@ -808,24 +808,35 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     return moveToRole(account, mailbox, uidValidity, uid, 'trash');
   }
 
-  async function archiveGmailFromSelected(client: ImapFlow, uid: number) {
-    const byUid = { uid: true };
+  async function archiveGmailFromSelected(client: ImapFlow, mailbox: string, uid: number, list: () => Promise<FolderList>) {
     if (!await sourceUidPresent(client, uid)) return { status: 'absent' as const };
     // Gmail archive removes Inbox membership while retaining All Mail and every other label.
-    const accepted = await client.messageFlagsRemove(uid, ['\\Inbox'], { ...byUid, useLabels: true });
-    const updated = await client.fetchOne(uid, { labels: true }, byUid);
-    if (!updated && !await sourceUidPresent(client, uid)) return { status: 'moved' as const };
-    const labels = updated && updated.labels;
-    if (!labels) throw new MailTransportError('mail_unavailable');
-    if (![...labels].some((label) => label.toLowerCase() === '\\inbox')) return { status: 'moved' as const };
+    const accepted = await client.messageFlagsRemove(uid, ['\\Inbox'], { uid: true, useLabels: true });
+    if (!await sourceUidPresent(client, uid)) return { status: 'moved' as const };
+    if (client.capabilities.has('MOVE')) {
+      const allMail = folderWithRole(await list(), '\\All');
+      if (allMail) {
+        try {
+          return await moveSelectedMessage(client, mailbox, uid, allMail.path);
+        } catch (error) {
+          if (!(error instanceof MailTransportError) || error.code !== 'mail_unavailable') throw error;
+          if (!await sourceUidPresent(client, uid)) return { status: 'moved' as const };
+          if (accepted) throw error;
+        }
+      }
+    }
     throw new MailTransportError(accepted ? 'mail_unavailable' : 'archive_rejected');
   }
 
   type FolderList = Awaited<ReturnType<ImapFlow['list']>>;
 
+  function folderWithRole(folders: FolderList, role: string) {
+    return folders.find(({ flags }) =>
+      flags.has(role) && !flags.has('\\Noselect') && !flags.has('\\NonExistent'));
+  }
+
   function moveDestination(folders: FolderList, action: MoveAction): string {
-    const destination = folders.find(({ flags }) =>
-      flags.has(MOVE_ROLES[action]) && !flags.has('\\Noselect') && !flags.has('\\NonExistent'));
+    const destination = folderWithRole(folders, MOVE_ROLES[action]);
     if (!destination) throw new MailTransportError(`${action}_not_configured`);
     return destination.path;
   }
@@ -834,7 +845,8 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     return withClient(account.imap, async (client) => {
       if (action === 'archive' && client.capabilities.has('X-GM-EXT-1')) {
         if (mailbox.toUpperCase() !== 'INBOX') throw new MailTransportError('archive_requires_inbox');
-        return withSelectedMailbox(client, mailbox, { readOnly: false, uidValidity }, () => archiveGmailFromSelected(client, uid));
+        return withSelectedMailbox(client, mailbox, { readOnly: false, uidValidity }, () =>
+          archiveGmailFromSelected(client, mailbox, uid, () => client.list()));
       }
       const destination = moveDestination(await client.list(), action);
       return withSelectedMailbox(client, mailbox, { readOnly: false, uidValidity }, () =>
@@ -923,7 +935,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
               record(index, { value: await patchSelectedTags(client, uid, operation.tags) });
             } else if (operation.role === 'archive' && client.capabilities.has('X-GM-EXT-1')) {
               if (mailbox.toUpperCase() !== 'INBOX') throw new MailTransportError('archive_requires_inbox');
-              record(index, { value: await archiveGmailFromSelected(client, uid) });
+              record(index, { value: await archiveGmailFromSelected(client, mailbox, uid, async () => folders ??= await client.list()) });
             } else {
               folders ??= await client.list();
               const destination = moveDestination(folders, operation.role);

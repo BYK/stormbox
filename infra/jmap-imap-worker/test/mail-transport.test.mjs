@@ -104,7 +104,7 @@ function makeImapSocket({
   mailboxSize = 1, trash = false, junk = false, archive = true, supportsMove = true, oauth = false, gmail = false,
   keywordsAllowed = true, rejectLabelUpdate = false, omitKeywordFetch = false, stall = () => false, additionalUid, rejectFlagUid,
   keepSourceAfterMove = false, archiveStore = 'apply', mime = false, disconnect = () => false,
-  omitUidFetch = false, refuseFlagStore = false,
+  omitUidFetch = false, refuseFlagStore = false, omitInboxLabel = false, refuseMove = false,
 } = {}) {
   const calls = [];
   const sockets = [];
@@ -206,7 +206,8 @@ function makeImapSocket({
           write('* 1 EXPUNGE\r\n');
         }
         ok(archiving && archiveStore === 'apply-and-refuse' ? 'NO label refused' : 'OK');
-      } else if (/^UID MOVE 44 (?:"Deleted items"|"?Archive"?|"Spam folder")$/i.test(command)) {
+      } else if (/^UID MOVE 44 (?:"Deleted items"|"?Archive"?|"Spam folder"|"\[Gmail\]\/All Mail")$/i.test(command)) {
+        if (refuseMove) return ok('NO move refused');
         if (!keepSourceAfterMove) {
           moved = true;
           write('* 1 EXPUNGE\r\n');
@@ -244,7 +245,8 @@ function makeImapSocket({
             const from = '(("Alice" NIL "alice" "example.test"))';
             const to = '((NIL NIL "me" "example.test"))';
             const envelope = `(${date} "A test message" ${from} NIL NIL ${to} NIL NIL "<first@example.test>" "<reply@example.test>")`;
-            const gmailLabels = /X-GM-LABELS/.test(command) ? ` X-GM-LABELS (${[...labels].map((label) => JSON.stringify(label)).join(' ')})` : '';
+            const visibleLabels = [...labels].filter((label) => !(omitInboxLabel && label === '\\Inbox'));
+            const gmailLabels = /X-GM-LABELS/.test(command) ? ` X-GM-LABELS (${visibleLabels.map((label) => JSON.stringify(label)).join(' ')})` : '';
             const parts = mime === 'single' ? '"APPLICATION" "PDF" NIL NIL NIL "BASE64" 8 NIL ("ATTACHMENT" ("FILENAME" "letter.pdf"))'
               : mime === 'container' ? multipartAttachmentStructure : mimeStructure;
             const structure = mime && /BODYSTRUCTURE/.test(command) ? ` BODYSTRUCTURE (${parts})` : '';
@@ -747,12 +749,40 @@ test('archives Gmail by removing only Inbox membership and safely confirms a ret
 
 test('distinguishes a refused Gmail archive from an unconfirmed acknowledgment', async () => {
   for (const [archiveStore, code] of [['refuse', 'archive_rejected'], ['ignore', 'mail_unavailable']]) {
-    const fixture = makeImapSocket({ gmail: true, archiveStore });
+    const fixture = makeImapSocket({ gmail: true, archiveStore, supportsMove: false });
     const transport = createMailTransport(fixture.connect);
     await assert.rejects(transport.moveToRole(account, 'INBOX', '7', 44, 'archive'), { code });
     const store = fixture.calls.findIndex((line) => / UID STORE 44 -X-GM-LABELS /.test(line));
-    assert.ok(store >= 0 && fixture.calls.slice(store + 1).some((line) => / UID FETCH 44 .*X-GM-LABELS/.test(line)));
+    assert.ok(store >= 0 && fixture.calls.slice(store + 1).some((line) => / UID SEARCH UID 44$/.test(line)));
   }
+});
+
+test('does not confirm archive when Gmail omits the Inbox label but still returns the source UID', async () => {
+  const fixture = makeImapSocket({ gmail: true, archiveStore: 'ignore', omitInboxLabel: true, supportsMove: false });
+  const transport = createMailTransport(fixture.connect);
+  await assert.rejects(transport.moveToRole(account, 'INBOX', '7', 44, 'archive'), { code: 'mail_unavailable' });
+  assert.equal(fixture.calls.some((line) => / UID MOVE | UID COPY |\\Deleted/i.test(line)), false);
+});
+
+test('archives into the Gmail All Mail role when removing the Inbox label leaves the UID present', async () => {
+  const fixture = makeImapSocket({ gmail: true, archiveStore: 'refuse', omitInboxLabel: true });
+  const transport = createMailTransport(fixture.connect);
+  const requests = [{ uid: 44, type: 'move', role: 'archive' }];
+  assert.deepEqual(await transport.runMessageBatch(account, 'INBOX', '7', requests, { bodyBytes: 0 }), [
+    { value: { status: 'moved', destination: '[Gmail]/All Mail', uid: 45, uidValidity: '8' } },
+  ]);
+  assert.deepEqual(await transport.runMessageBatch(account, 'INBOX', '7', requests, { bodyBytes: 0 }), [
+    { value: { status: 'absent' } },
+  ]);
+  assert.equal(fixture.calls.filter((line) => / UID MOVE /.test(line)).length, 1);
+  assert.equal(fixture.calls.some((line) => / UID COPY |\\Deleted/i.test(line)), false);
+});
+
+test('reports a refused Gmail archive when both commands fail and the UID remains in Inbox', async () => {
+  const fixture = makeImapSocket({ gmail: true, archiveStore: 'refuse', refuseMove: true });
+  const transport = createMailTransport(fixture.connect);
+  await assert.rejects(transport.moveToRole(account, 'INBOX', '7', 44, 'archive'), { code: 'archive_rejected' });
+  assert.ok(fixture.calls.some((line) => / UID MOVE /.test(line)));
 });
 
 test('confirms a Gmail archive if the source UID disappeared despite the STORE response', async () => {
