@@ -80,6 +80,13 @@ test('stops at the first provider with a picture', async () => {
   assert.match(calls[0], new RegExp(`/avatar/${hash}\\?`));
 });
 
+test('accepts the JPEG label Libravatar sends', async () => {
+  providers['seccdn.libravatar.org'] = () => image('jpeg', 'image/jpg');
+  const response = await lookUp();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'image/jpeg');
+});
+
 test('serves a BIMI logo from the organizational domain as an inert document', async () => {
   providers['cloudflare-dns.com'] = (url) => dns(url.searchParams.get('name') === 'default._bimi.example.co.uk'
     ? { Status: 0, Answer: [{ type: 16, data: '"v=BIMI1; l=https://logo." "example.co.uk/logo.svg; a="' }] } : { Status: 3 });

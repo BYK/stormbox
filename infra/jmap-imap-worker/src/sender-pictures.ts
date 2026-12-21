@@ -13,7 +13,9 @@ const DOMAIN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9
 interface Picture { type: string; bytes: Uint8Array<ArrayBuffer> }
 
 function contentType(response: Response): string {
-  return (response.headers.get('Content-Type') ?? '').split(';', 1)[0].trim().toLowerCase();
+  const type = (response.headers.get('Content-Type') ?? '').split(';', 1)[0].trim().toLowerCase();
+  // Libravatar labels JPEG pictures image/jpg.
+  return type === 'image/jpg' ? 'image/jpeg' : type;
 }
 
 async function readLimited(response: Response, maximum: number): Promise<Uint8Array<ArrayBuffer> | null> {
