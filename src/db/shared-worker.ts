@@ -16,7 +16,8 @@ import {
   serveRpcPort,
   WORKER_RESTARTED,
 } from './rpc-dispatch';
-import { BROADCAST_CHANNEL, DB_RPC } from './protocol';
+import { createMessageSearchIndexer } from './message-search-index';
+import { BROADCAST_CHANNEL, DB_RPC, TABLE_FAMILIES } from './protocol';
 import { attachWorkerLogger, wlog } from './worker-log';
 import { createWorkerLifecycle } from './worker-lifecycle';
 import { claimDatabaseOwnership, needsFirefoxLockWorkaround } from './worker-ownership';
@@ -74,7 +75,18 @@ function getHandlers() {
     // on the next backend.start, so dropping a pre-start notify is
     // safe.
     const outboxNotifier: { dispatch: (accountId?: number, mutationId?: number) => void } = { dispatch: () => {} };
-    const repoHandlers = lifecycle.storageHandlers({ ...makeHandlers(engine, broadcaster, {
+    const searchIndexer = createMessageSearchIndexer(engine, (error) => {
+      wlog.warn('shared-worker', 'message search indexing failed', error);
+    });
+    const indexingBroadcaster = {
+      ...broadcaster,
+      touch(family: string) {
+        broadcaster.touch(family);
+        if (family === TABLE_FAMILIES.MESSAGES) searchIndexer.schedule();
+      },
+    };
+    searchIndexer.schedule();
+    const repoHandlers = lifecycle.storageHandlers({ ...makeHandlers(engine, indexingBroadcaster, {
       onMutationInserted: ({ accountId, mutationId }) =>
         outboxNotifier.dispatch(accountId, mutationId),
     }), ...makeAttentionHandlers(engine, broadcaster, undefined,
@@ -91,7 +103,10 @@ function getHandlers() {
     delete publicRepoHandlers[DB_RPC.ATTENTION_APPLY_IMAP_SEND];
     return lifecycle.requestHandlers({ ...publicRepoHandlers, ...syncHandlers }, {
       stopSync: () => stopSync(),
-      closeStorage: () => engine.close(),
+      closeStorage: async () => {
+        await searchIndexer.stop();
+        await engine.close();
+      },
     });
   })();
   return handlersPromise;

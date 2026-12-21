@@ -6,10 +6,16 @@ import { MIGRATION_VERSIONS } from '../../../src/db/engine';
 const LATEST_VERSION = MIGRATION_VERSIONS[MIGRATION_VERSIONS.length - 1];
 
 describe('Engine migrations', () => {
+  it('keeps statement journals in memory', async () => {
+    const engine = await bootTestEngine();
+    expect(await engine.get('PRAGMA temp_store')).toEqual({ temp_store: 2 });
+    await engine.close();
+  });
+
   it('records the applied migration version via PRAGMA user_version on a fresh database', async () => {
     const engine = await bootTestEngine();
     const row = await engine.get('PRAGMA user_version');
-    expect(LATEST_VERSION).toBe(25);
+    expect(LATEST_VERSION).toBe(26);
     expect(Number(row?.user_version)).toBe(LATEST_VERSION);
     await engine.close();
   });

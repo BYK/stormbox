@@ -100,6 +100,9 @@ export async function openEngine({ sqlite3, db, relaxedDurability = true, upTo =
   if (relaxedDurability) {
     await engine.exec('PRAGMA synchronous = NORMAL').catch(() => {});
   }
+  // Statement journals over 64 KiB otherwise go through the VFS, which rewrites
+  // a whole IndexedDB block for each small append and stalls the next COMMIT.
+  await engine.exec('PRAGMA temp_store = MEMORY');
   await engine.runMigrations({ upTo });
   return engine;
 }
@@ -210,6 +213,22 @@ export class Engine {
     );
     result.lastInsertRowid = Number(ridRow ?? 0);
     return result;
+  }
+
+  /**
+   * Run one write statement for each parameter list, preparing it once.
+   */
+  async _runManyRaw(sql, paramLists) {
+    if (!paramLists.length) return;
+    await this._withStatement(sql, async (stmt) => {
+      for (const params of paramLists) {
+        this._bindParams(stmt, params);
+        while ((await this.sqlite3.step(stmt)) === SQLite.SQLITE_ROW) {
+          // RETURNING rows are ignored, as in run().
+        }
+        await this.sqlite3.reset(stmt);
+      }
+    });
   }
 
   /**
@@ -392,6 +411,10 @@ class TxContext {
 
   run(sql: string, params: any[] = []) {
     return (this._engine as any)._runRaw(sql, params);
+  }
+
+  runMany(sql: string, paramLists: readonly any[][]): Promise<void> {
+    return (this._engine as any)._runManyRaw(sql, paramLists);
   }
 }
 

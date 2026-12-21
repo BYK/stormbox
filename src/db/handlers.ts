@@ -57,6 +57,7 @@ import {
   shiftViewRangesForInsert,
   shiftViewRangesForRemovals,
 } from './batch-helpers';
+import { messageSearchExpression } from './message-search-index';
 import { DB_RPC, TABLE_FAMILIES } from './protocol';
 
 // MK-3.4: any Trash or Archive membership excludes a message from tag views.
@@ -996,15 +997,13 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
     const threadRemoteIds = [...new Set(
       records.map((message) => message.remoteThreadId).filter(Boolean),
     )];
-    for (const remoteThreadId of threadRemoteIds) {
-      await tx.run(
-        `INSERT INTO threads(account_id, remote_id, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(account_id, remote_id) DO UPDATE SET
-           updated_at = excluded.updated_at`,
-        [accountId, remoteThreadId, ts],
-      );
-    }
+    await tx.runMany(
+      `INSERT INTO threads(account_id, remote_id, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(account_id, remote_id) DO UPDATE SET
+         updated_at = excluded.updated_at`,
+      threadRemoteIds.map((remoteThreadId) => [accountId, remoteThreadId, ts]),
+    );
     const threadRows = threadRemoteIds.length > 0
       ? await tx.all(
         `SELECT id, remote_id FROM threads
@@ -1014,74 +1013,72 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
       : [];
     const threadMap = new Map(threadRows.map((row) => [row.remote_id, row.id]));
 
-    for (const message of records) {
-      await tx.run(
-        `INSERT INTO messages(
-            account_id, remote_id, thread_id, remote_thread_id, blob_id,
-            rfc822_message_id, in_reply_to_json, references_json,
-            subject, preview, size, received_at, sent_at, has_attachment,
-            keywords_json, is_seen, is_flagged, is_answered, is_draft,
-            is_forwarded, is_junk, from_text, to_text, raw_json,
-            stale, body_fetched_at, metadata_fetched_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(account_id, remote_id) DO UPDATE SET
-            thread_id = excluded.thread_id,
-            remote_thread_id = excluded.remote_thread_id,
-            blob_id = excluded.blob_id,
-            rfc822_message_id = excluded.rfc822_message_id,
-            in_reply_to_json = excluded.in_reply_to_json,
-            references_json = excluded.references_json,
-            subject = excluded.subject,
-            preview = excluded.preview,
-            size = excluded.size,
-            received_at = excluded.received_at,
-            sent_at = excluded.sent_at,
-            has_attachment = excluded.has_attachment,
-            keywords_json = excluded.keywords_json,
-            is_seen = excluded.is_seen,
-            is_flagged = excluded.is_flagged,
-            is_answered = excluded.is_answered,
-            is_draft = excluded.is_draft,
-            is_forwarded = excluded.is_forwarded,
-            is_junk = excluded.is_junk,
-            from_text = excluded.from_text,
-            to_text = excluded.to_text,
-            raw_json = excluded.raw_json,
-            stale = excluded.stale,
-            metadata_fetched_at = excluded.metadata_fetched_at,
-            updated_at = excluded.updated_at`,
-        [
-          accountId,
-          message.remoteId,
-          threadMap.get(message.remoteThreadId) ?? null,
-          message.remoteThreadId ?? null,
-          message.blobId ?? null,
-          message.rfc822MessageId ?? null,
-          message.inReplyToJson ?? null,
-          message.referencesJson ?? null,
-          message.subject ?? null,
-          message.preview ?? null,
-          message.size ?? null,
-          message.receivedAt ?? null,
-          message.sentAt ?? null,
-          message.hasAttachment ? 1 : 0,
-          message.keywordsJson ?? '{}',
-          message.isSeen ? 1 : 0,
-          message.isFlagged ? 1 : 0,
-          message.isAnswered ? 1 : 0,
-          message.isDraft ? 1 : 0,
-          message.isForwarded ? 1 : 0,
-          message.isJunk ? 1 : 0,
-          message.fromText ?? null,
-          message.toText ?? null,
-          message.rawJson ?? null,
-          message.stale ? 1 : 0,
-          message.bodyFetchedAt ?? null,
-          message.metadataFetchedAt ?? ts,
-          ts,
-        ],
-      );
-    }
+    await tx.runMany(
+      `INSERT INTO messages(
+          account_id, remote_id, thread_id, remote_thread_id, blob_id,
+          rfc822_message_id, in_reply_to_json, references_json,
+          subject, preview, size, received_at, sent_at, has_attachment,
+          keywords_json, is_seen, is_flagged, is_answered, is_draft,
+          is_forwarded, is_junk, from_text, to_text, raw_json,
+          stale, body_fetched_at, metadata_fetched_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(account_id, remote_id) DO UPDATE SET
+          thread_id = excluded.thread_id,
+          remote_thread_id = excluded.remote_thread_id,
+          blob_id = excluded.blob_id,
+          rfc822_message_id = excluded.rfc822_message_id,
+          in_reply_to_json = excluded.in_reply_to_json,
+          references_json = excluded.references_json,
+          subject = excluded.subject,
+          preview = excluded.preview,
+          size = excluded.size,
+          received_at = excluded.received_at,
+          sent_at = excluded.sent_at,
+          has_attachment = excluded.has_attachment,
+          keywords_json = excluded.keywords_json,
+          is_seen = excluded.is_seen,
+          is_flagged = excluded.is_flagged,
+          is_answered = excluded.is_answered,
+          is_draft = excluded.is_draft,
+          is_forwarded = excluded.is_forwarded,
+          is_junk = excluded.is_junk,
+          from_text = excluded.from_text,
+          to_text = excluded.to_text,
+          raw_json = excluded.raw_json,
+          stale = excluded.stale,
+          metadata_fetched_at = excluded.metadata_fetched_at,
+          updated_at = excluded.updated_at`,
+      records.map((message) => [
+        accountId,
+        message.remoteId,
+        threadMap.get(message.remoteThreadId) ?? null,
+        message.remoteThreadId ?? null,
+        message.blobId ?? null,
+        message.rfc822MessageId ?? null,
+        message.inReplyToJson ?? null,
+        message.referencesJson ?? null,
+        message.subject ?? null,
+        message.preview ?? null,
+        message.size ?? null,
+        message.receivedAt ?? null,
+        message.sentAt ?? null,
+        message.hasAttachment ? 1 : 0,
+        message.keywordsJson ?? '{}',
+        message.isSeen ? 1 : 0,
+        message.isFlagged ? 1 : 0,
+        message.isAnswered ? 1 : 0,
+        message.isDraft ? 1 : 0,
+        message.isForwarded ? 1 : 0,
+        message.isJunk ? 1 : 0,
+        message.fromText ?? null,
+        message.toText ?? null,
+        message.rawJson ?? null,
+        message.stale ? 1 : 0,
+        message.bodyFetchedAt ?? null,
+        message.metadataFetchedAt ?? ts,
+        ts,
+      ]),
+    );
 
     if (records.length === 0) return;
     const recordRemoteIds = records.map((message) => message.remoteId);
@@ -1158,13 +1155,11 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
           WHERE message_id IN (${placeholdersFor(addressMessageIds)})`,
         addressMessageIds,
       );
-      for (const params of addressRows) {
-        await tx.run(
-          `INSERT INTO message_addresses(message_id, kind, position, name, email)
-           VALUES (?, ?, ?, ?, ?)`,
-          params,
-        );
-      }
+      await tx.runMany(
+        `INSERT INTO message_addresses(message_id, kind, position, name, email)
+         VALUES (?, ?, ?, ?, ?)`,
+        addressRows,
+      );
     }
     if (keywordMessageIds.length > 0) {
       await tx.run(
@@ -1172,12 +1167,10 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
           WHERE message_id IN (${placeholdersFor(keywordMessageIds)})`,
         keywordMessageIds,
       );
-      for (const params of keywordRows) {
-        await tx.run(
-          `INSERT INTO message_keywords(message_id, keyword) VALUES (?, ?)`,
-          params,
-        );
-      }
+      await tx.runMany(
+        `INSERT INTO message_keywords(message_id, keyword) VALUES (?, ?)`,
+        keywordRows,
+      );
     }
     if (membershipMessageIds.length > 0) {
       const uniqueMembershipIds = numericUnique(membershipMessageIds);
@@ -1186,16 +1179,14 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
           WHERE message_id IN (${placeholdersFor(uniqueMembershipIds)})`,
         uniqueMembershipIds,
       );
-      for (const params of membershipRows) {
-        await tx.run(
-          `INSERT INTO folder_messages(
-              folder_id, message_id, account_id,
-              remote_membership_id, added_at,
-              sort_received_at, sort_sent_at, instance_state_json
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          params,
-        );
-      }
+      await tx.runMany(
+        `INSERT INTO folder_messages(
+            folder_id, message_id, account_id,
+            remote_membership_id, added_at,
+            sort_received_at, sort_sent_at, instance_state_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        membershipRows,
+      );
     }
   }
 
@@ -2204,13 +2195,11 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
               WHERE view_id = ? AND remote_id IN (${placeholdersFor(remoteIds)})`,
             [viewId, ...remoteIds],
           );
-          for (let i = 0; i < remoteIds.length; i += 1) {
-            await tx.run(
-              `INSERT INTO query_view_items(view_id, position, message_id, remote_id)
-               VALUES (?, ?, NULL, ?)`,
-              [viewId, safePosition + i, remoteIds[i]],
-            );
-          }
+          await tx.runMany(
+            `INSERT INTO query_view_items(view_id, position, message_id, remote_id)
+             VALUES (?, ?, NULL, ?)`,
+            remoteIds.map((remoteId, i) => [viewId, safePosition + i, remoteId]),
+          );
           await tx.run(
             `INSERT INTO query_view_ranges(view_id, start_position, end_position, fetched_at)
               VALUES (?, ?, ?, ?)
@@ -2275,7 +2264,9 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
       );
     },
 
-    [DB_RPC.MESSAGE_SEARCH_DOWNLOADED]: async ({ accountId, query, position = 0 }): Promise<JmapMailSearchHit[]> => {
+    [DB_RPC.MESSAGE_SEARCH_DOWNLOADED]: async (
+      { accountId, query, position = 0 }, { signal }: { signal?: AbortSignal } = {},
+    ): Promise<JmapMailSearchHit[]> => {
       if (!Number.isSafeInteger(position) || position < 0) throw new Error('Invalid search result position.');
       const terms = mailSearchTerms(query);
       if (!terms.length) return [];
@@ -2283,13 +2274,23 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
         const normalized = term.toLowerCase();
         return [normalized, normalized, normalized];
       });
-      return engine.transaction(async (tx) => mailSearchHits(tx, await tx.all(
-        `SELECT m.*, source.id AS search_folder_id FROM messages m
-         ${MAIL_SEARCH_SOURCE_FOLDER_SQL}
-         WHERE m.account_id = ? AND ${terms.map(() => DOWNLOADED_SEARCH_TERM_SQL).join(' AND ')}
-         ORDER BY m.received_at DESC, m.id DESC LIMIT ? OFFSET ?`,
-        [accountId, ...params, MAIL_SEARCH_PAGE_SIZE, position],
-      )));
+      const indexExpression = messageSearchExpression(terms.map((term) => term.toLowerCase()));
+      return engine.transaction(async (tx) => {
+        // Superseded searches wait for the engine lock. Drop them there.
+        signal?.throwIfAborted();
+        return mailSearchHits(tx, await tx.all(
+          `SELECT m.*, source.id AS search_folder_id FROM messages m
+           ${MAIL_SEARCH_SOURCE_FOLDER_SQL}
+           WHERE m.account_id = ?
+             ${indexExpression ? `AND m.id IN (
+               SELECT rowid FROM message_search WHERE message_search MATCH ?
+               UNION ALL SELECT message_id FROM message_search_pending
+             )` : ''}
+             AND ${terms.map(() => DOWNLOADED_SEARCH_TERM_SQL).join(' AND ')}
+           ORDER BY m.received_at DESC, m.id DESC LIMIT ? OFFSET ?`,
+          [accountId, ...(indexExpression ? [indexExpression] : []), ...params, MAIL_SEARCH_PAGE_SIZE, position],
+        ));
+      });
     },
 
     [DB_RPC.MESSAGE_READ_SEARCH_HITS]: async ({ accountId, ids }): Promise<JmapMailSearchHit[]> => {
