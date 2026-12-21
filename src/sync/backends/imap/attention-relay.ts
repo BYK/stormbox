@@ -291,6 +291,12 @@ export class AttentionRelay {
     return authorization.href;
   }
 
+  /** The sender's published picture, or null when no provider has one. */
+  async senderPicture(hash: string, domain: string): Promise<Blob | null> {
+    const response = await this.request(`/sender-pictures/${hash}?${new URLSearchParams({ domain })}`);
+    return response.status === 204 ? null : response.blob();
+  }
+
   async saveAccount(account: RelayAccountInput): Promise<RelayAccount> {
     const response = await this.request('/accounts', {
       method: 'POST',

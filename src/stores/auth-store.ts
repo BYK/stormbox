@@ -14,6 +14,7 @@ import { initOidc, getOidc } from '../services/auth';
 import {
   browserSessionEnabled, browserSessionState, clearBrowserSession, createBrowserSession, expireBrowserSession,
 } from '../services/browser-session';
+import { clearSenderPictures } from '../services/sender-pictures';
 import { currentHref, reloadLocation, replaceLocation } from '../services/navigation';
 import {
   APP_PASSWORD_ONLY,
@@ -727,6 +728,7 @@ export const useAuthStore = defineStore('auth', () => {
     const previousAccountId = accountId.value;
     writeCachedAccount(null);
     const pushLogout = revokeWebPushOnSignOut().catch(() => {});
+    const picturesCleared = clearSenderPictures().catch(() => {});
     const browserSessionLogout = browserSessionEnabled(JMAP_SERVER_URL) ? clearBrowserSession() : null;
     $reset();
     try {
@@ -738,7 +740,7 @@ export const useAuthStore = defineStore('auth', () => {
           console.warn('stopSyncAccount failed during logout', err);
         }
       }
-      await Promise.all([pushLogout, browserSessionLogout]);
+      await Promise.all([pushLogout, picturesCleared, browserSessionLogout]);
       const oidc = getOidc();
       if (oidc?.isUserLoggedIn) await oidc.logout({ redirectTo: 'home' });
     } finally {

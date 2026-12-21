@@ -117,6 +117,33 @@ malformed data never become image sources; the shared initials and
 color avatar is used instead. Stalwart v0.15.4 does not support
 ContactCard media `blobId`, so new photos remain bounded data URIs.
 
+## Sender avatars
+
+Message rows and readers show the first image that loads:
+
+1. The photo of the contact that has the sender's address, under the
+   rules above.
+2. A picture the sender published, looked up by the mail relay.
+3. The domain icon from `VITE_SENDER_AVATAR_PROXY_URL`.
+4. Initials.
+
+Step 2 runs only on deployments with a paired relay, and only for senders
+without a contact photo. The browser sends the SHA-256 of the lower-cased
+address and the sender's domain. The relay asks Gravatar, then Libravatar,
+then the domain's BIMI record, and stops at the first picture. Providers
+see the relay instead of the reader's browser. An address hash is not
+anonymous: a provider can match it against addresses it already knows.
+
+The relay accepts PNG, JPEG, GIF, or WebP pictures up to 256 KiB and BIMI
+SVG logos up to 128 KiB. SVG renders only through `<img>`, which runs no
+scripts and loads no external resources. The relay response carries a
+sandboxing CSP and an attachment disposition for direct navigation.
+A picture does not authenticate a message. The relay does not evaluate
+the DMARC result that BIMI expects.
+
+Answers stay in the browser's `stormbox-sender-pictures` cache for 14 days,
+or 3 days when no picture exists. Signing out deletes the cache.
+
 ## Audit (2026-08-30)
 
 The reading-pane iframe is the only surface that consumes a full
