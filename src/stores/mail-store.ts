@@ -2191,6 +2191,7 @@ export const useMailStore = defineStore('mail', () => {
     const mutable = await filterMutableMessageIds(
       normalizeMessageIds(ids),
       source?.account_id ?? authStore.accountId,
+      options.rows,
     );
     if (mutable.ids.length === 0) return 0;
     return setKeywordsMany(
@@ -2235,6 +2236,7 @@ export const useMailStore = defineStore('mail', () => {
     const mutable = await filterMutableMessageIds(
       normalizeMessageIds(ids),
       source?.account_id ?? authStore.accountId,
+      options.rows,
     );
     if (mutable.ids.length === 0) return 0;
     return setKeywordsMany(mutable.ids, { add, remove }, options);
@@ -2297,7 +2299,7 @@ export const useMailStore = defineStore('mail', () => {
       error.value = `You do not have permission to move messages to this account’s ${destination.name} folder.`;
       return { succeeded: 0, failed: messageIds.length, skipped: 0 };
     }
-    const mutable = await filterMutableMessageIds(messageIds, destination.account_id);
+    const mutable = await filterMutableMessageIds(messageIds, destination.account_id, options.rows);
     if (mutable.blockedScheduled) {
       error.value = 'Scheduled messages can’t be filed. Cancel the send instead.';
       return { succeeded: 0, failed: messageIds.length, skipped: 0 };
@@ -2444,7 +2446,7 @@ export const useMailStore = defineStore('mail', () => {
     } catch {
       return { succeeded: 0, failed: messageIds.length, skipped: 0 };
     }
-    const mutable = await filterMutableMessageIds(messageIds, source.account_id);
+    const mutable = await filterMutableMessageIds(messageIds, source.account_id, options.rows);
     if (mutable.blockedScheduled) {
       error.value = 'Scheduled messages can’t be marked as junk. Cancel the send instead.';
       return { succeeded: 0, failed: messageIds.length, skipped: 0 };
@@ -2707,7 +2709,7 @@ export const useMailStore = defineStore('mail', () => {
     // Deleting a message whose submission is still pending would leave
     // that submission held server-side; the send has to be canceled
     // instead. Everything else in the Scheduled folder is ordinary mail.
-    const mutable = await filterMutableMessageIds(ids, source.account_id);
+    const mutable = await filterMutableMessageIds(ids, source.account_id, options.rows);
     if (mutable.blockedScheduled) {
       error.value = 'Scheduled messages can’t be deleted. Cancel the send instead.';
       return;
@@ -3127,7 +3129,7 @@ export const useMailStore = defineStore('mail', () => {
     const finalizeMove = (succeeded: number[]) => (
       finalizeMovedMessages(succeeded, source.id, target.id));
 
-    const mutable = await filterMutableMessageIds(messageIds, source.account_id);
+    const mutable = await filterMutableMessageIds(messageIds, source.account_id, options.rows);
     if (mutable.blockedScheduled) {
       throwMoveError('Scheduled messages can’t be moved or copied. Cancel the send instead.');
     }
@@ -3236,22 +3238,35 @@ export const useMailStore = defineStore('mail', () => {
    * Existing ids minus rows whose submission is still pending; those are
    * reported as `blockedScheduled` so callers steer the user to Cancel
    * send. Scheduling gates per message, never per folder (SL-5.6).
+   *
+   * Rows on screen answer this without a database read, so a staged
+   * action shows at once even while a sync holds the engine lock. The
+   * insert handler repeats the scheduled check against the database.
    */
   async function filterMutableMessageIds(
     ids: number[],
     accountId: number = authStore.accountId!,
+    rows?: BulkSourceOptions['rows'],
   ): Promise<{ ids: number[]; blockedScheduled: boolean }> {
     if (!repo || !Array.isArray(ids) || ids.length === 0) {
       return { ids: [], blockedScheduled: false };
     }
     const numeric = normalizeMessageIds(ids);
     if (numeric.length === 0) return { ids: [], blockedScheduled: false };
+    const supplied = new Map(rows?.flatMap((row) => row ? [[row.id, row] as const] : []));
+    const loaded = numeric.map((id) => supplied.get(id) ?? findLoadedRow(id));
+    const loadedScheduled = loaded.some((row) => isScheduledMessage(row));
+    if (mailActions.enabled() && loaded.every((row) => row?.account_id === accountId)) {
+      return {
+        ids: numeric.filter((_, index) => !isScheduledMessage(loaded[index])),
+        blockedScheduled: loadedScheduled,
+      };
+    }
     const existing = await repo.filterExistingMessageIds(accountId, numeric);
     const mutable = await repo.filterExistingMessageIds(accountId, numeric, {
       excludeScheduled: true,
     });
     const mutableSet = new Set(mutable.map(Number));
-    const loadedScheduled = numeric.some((id) => isScheduledMessage(findLoadedRow(id)));
     return {
       ids: existing.map(Number).filter((id) => mutableSet.has(id)),
       blockedScheduled:

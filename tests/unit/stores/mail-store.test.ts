@@ -527,6 +527,25 @@ describe('staged JMAP actions', () => {
     expect(feedback.entries).toHaveLength(0);
   });
 
+  it('shows star, archive and delete on loaded rows without waiting for the database', async () => {
+    const rows = [makeRow(1, { account_id: 1 }), makeRow(2, { account_id: 1 }), makeRow(3, { account_id: 1 })];
+    const { mailStore, repo } = await setupStore({
+      folders: [makeFolder(1, { total_emails: 3 }), makeFolder(2, { role: 'trash' }), makeFolder(3, { role: 'archive' })],
+      views: { 1: { rows, total: 3 } },
+    });
+    await mailStore.ensureLoaded(0, 3);
+    repo.listMailActions = async () => [];
+    repo.cancelMailAction = vi.fn();
+    repo.filterExistingMessageIds = vi.fn(() => new Promise(() => {}));
+    repo.insertPendingMutation = vi.fn(() => new Promise(() => {}));
+    void mailStore.markManyFlagged([1], true);
+    void mailStore.archiveMessages([2]);
+    void mailStore.destroyMessages([3]);
+    await nextTick();
+    expect(mailStore.messages.map((row) => [row?.id, row?.is_flagged])).toEqual([[1, 1]]);
+    expect(repo.filterExistingMessageIds).not.toHaveBeenCalled();
+  });
+
   it('hides a deleted row and can undo it while its local insert is pending', async () => {
     const { mailStore, repo } = await setupStore({
       folders: [makeFolder(1, { total_emails: 2 }), makeFolder(2, { role: 'trash', name: 'Trash', total_emails: 2 })],

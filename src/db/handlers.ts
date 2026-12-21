@@ -5238,6 +5238,17 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
         );
         if (!row) targetMessageId = null;
       }
+      // Moving or deleting a message whose submission is pending would
+      // leave the send held on the server.
+      if (action && input.mutationType !== MUTATION_TYPE.CANCEL_SCHEDULED_SEND
+        && (action.removeFrom || action.destinationFolderId != null)) {
+        const scheduled = await engine.get(
+          `SELECT 1 FROM messages WHERE account_id = ? AND scheduled_undo_status = 'pending'
+             AND id IN (SELECT value FROM json_each(?)) LIMIT 1`,
+          [input.accountId, JSON.stringify(action.messageIds)],
+        );
+        if (scheduled) throw new Error('Scheduled messages can’t be moved or deleted. Cancel the send instead.');
+      }
       const result = await engine.run(
         `INSERT INTO pending_mutations(
             account_id, mutation_type, local_status, target_message_id,

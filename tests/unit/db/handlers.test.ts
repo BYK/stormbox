@@ -62,6 +62,25 @@ describe('accepted send trusted-recipient effect', () => {
   });
 });
 
+describe('staged mail actions', () => {
+  it('refuses to move or delete a message whose scheduled send is pending', async () => {
+    const { id: accountId } = await seedAccount();
+    for (const [id, status] of [[1, null], [2, 'pending'], [3, 'final']]) {
+      await engine.run(`INSERT INTO messages(id, account_id, remote_id, scheduled_undo_status, metadata_fetched_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, 1)`, [id, accountId, `m${id}`, status]);
+    }
+    const stage = (mutationType: string, messageIds: number[], patch = {}) => h[DB_RPC.PENDING_MUTATION_INSERT]({
+      accountId, mutationType, requestJson: JSON.stringify({ messageIds }),
+      optimisticPatchJson: JSON.stringify({ mailAction: true, messageIds, label: '', failureAction: '', ...patch }),
+    });
+    const move = { removeFrom: 'source', destinationFolderId: 9 };
+    await expect(stage('moveToFolders', [1, 2], move)).rejects.toThrow('Cancel the send instead');
+    await expect(stage('moveToFolders', [1, 3], move)).resolves.toMatchObject({ id: expect.any(Number) });
+    await expect(stage('cancelScheduledSend', [2], move)).resolves.toMatchObject({ id: expect.any(Number) });
+    await expect(stage('setKeywords', [2], { add: ['$seen'] })).resolves.toMatchObject({ id: expect.any(Number) });
+  });
+});
+
 afterEach(async () => {
   await engine.close();
 });
