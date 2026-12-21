@@ -74,7 +74,7 @@ export function useMailSearch(
     if (!repository) return;
     const previous = localJmap.get(source.id) ?? [];
     const offset = next ? previous.length : 0;
-    const hits = await repository.searchDownloadedJmapMail(source.id, activeQuery, offset);
+    const hits = await repository.searchDownloadedJmapMail(source.id, activeQuery, offset, session.signal);
     if (session !== current || session.signal.aborted) return;
     localJmap.set(source.id, next ? [...previous, ...hits] : hits);
     if (hits.length === MAIL_SEARCH_PAGE_SIZE) localMore.add(source.id);
@@ -88,7 +88,7 @@ export function useMailSearch(
     const include = [...pages.values()].flatMap((page) => page.imap ?? []);
     if (pinnedImap.value) include.push(pinnedImap.value);
     const reconcile = startImapRead();
-    const hits = await repository.searchDownloadedImapMail(ownerId, activeQuery, include);
+    const hits = await repository.searchDownloadedImapMail(ownerId, activeQuery, include, session.signal);
     if (session === current && !session.signal.aborted && sequence === cacheSequence) {
       const previous = imap.value;
       imap.value = hits;
@@ -142,7 +142,12 @@ export function useMailSearch(
         let incomplete = more && previous.incomplete;
         let page;
         do {
-          const next = await repository.searchImapMail(ownerId, source.id, searchText, cursor, session.signal);
+          const next = await repository.searchImapMail(ownerId, source.id, searchText, cursor, session.signal, (locations) => {
+            const page = pages.get(key);
+            if (session !== current || session.signal.aborted || !page?.pending) return;
+            pages.set(key, { ...page, imap: [...page.imap ?? [], ...locations] });
+            void readImapCache(session).catch(() => {});
+          });
           if (session !== current || session.signal.aborted) return;
           if (next.nextCursor != null && next.nextCursor === cursor) throw new Error('IMAP search did not advance.');
           page = next;
@@ -154,7 +159,7 @@ export function useMailSearch(
         await readImapCache(session);
       }
     } catch {
-      if (session === current && !session.signal.aborted) pages.set(key, { ...previous, pending: false, failed: true });
+      if (session === current && !session.signal.aborted) pages.set(key, { ...pages.get(key), pending: false, failed: true });
     }
   }
 
@@ -178,18 +183,24 @@ export function useMailSearch(
 
   function reset(search: string, repository: Repository | undefined) {
     stop();
+    clearReaderPin();
+    // Leave the previous query's rows up until this query has its own.
+    const shownJmap = jmap.value;
+    const shownImap = matchingImap.value;
     activeQuery = search;
     activeRepo = repository;
     pages.clear();
-    clearReaderPin();
     localJmap.clear();
     localMore.clear();
     imap.value = [];
     if (!search || !repository) return;
     const session = current = new AbortController();
-    void readImapCache(session).catch(() => {});
+    imap.value = shownImap;
+    void readImapCache(session).catch(() => { if (session === current) imap.value = []; });
     for (const source of sources.value) {
-      if (source.kind === 'jmap') void loadLocalJmap(source, session).catch(() => {});
+      if (source.kind !== 'jmap') continue;
+      localJmap.set(source.id, shownJmap.filter(({ row }) => row.account_id === source.id));
+      void loadLocalJmap(source, session).catch(() => { if (session === current) localJmap.delete(source.id); });
     }
     if (online.value) {
       scheduled.value = true;

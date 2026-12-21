@@ -289,7 +289,7 @@ function makeSearchSocket(folders, { gmail = false } = {}) {
       } else if (command.startsWith('UID SEARCH ')) {
         if (folder.stall) return;
         const before = Number(/ UID 1:(\d+)/.exec(command)?.[1] ?? Infinity);
-        assert.match(command, /\bTEXT\b/);
+        assert.match(command, gmail ? /\bX-GM-RAW\b/ : /\bTEXT\b/);
         emit(`* SEARCH${folder.uids.filter((uid) => uid <= before).map((uid) => ` ${uid}`).join('')}\r\n`);
       } else if (command.startsWith('UID FETCH ')) {
         const [, requested] = /^UID FETCH ([\d,:]+) /.exec(command);
@@ -341,6 +341,37 @@ test('requires each unquoted search term within one server search', async () => 
   assert.equal(page.hits.length, 1);
   const command = fixture.calls.find((call) => /UID SEARCH/.test(call));
   assert.match(command, /NOT.*OR.*NOT TEXT Alice.*NOT TEXT report/i);
+});
+
+test('sends Gmail one search with every term quoted', async () => {
+  const fixture = makeSearchSocket([{ path: 'INBOX', uids: [8] }, { path: '[Gmail]/All Mail', specialUse: '\\All', uids: [] }], { gmail: true });
+  const page = await createMailTransport(fixture.connect).searchMessages(account, 'from:alice OR report', 5);
+  assert.equal(page.hits.length, 1);
+  const command = fixture.calls.find((call) => /UID SEARCH/.test(call));
+  assert.match(command, /X-GM-RAW "\\"from:alice\\" \\"OR\\" \\"report\\""/);
+});
+
+test('reports each folder as it finishes, with Archive and Sent first and Junk and Trash last', async () => {
+  const fixture = makeSearchSocket([
+    { path: 'Bin', specialUse: '\\Trash', uids: [1] }, { path: 'Bulk', specialUse: '\\Junk', uids: [2] },
+    { path: 'Lists', uids: [3] }, { path: 'Empty', uids: [] }, { path: 'Sent', specialUse: '\\Sent', uids: [4] },
+    { path: 'Old', specialUse: '\\Archive', uids: [5] }, { path: 'INBOX', uids: [6] },
+  ]);
+  const reported = [];
+  const page = await createMailTransport(fixture.connect).searchMessages(account, 'invoice', 20, undefined, {
+    onHits: (hits) => reported.push(hits.map(({ mailbox }) => mailbox)),
+  });
+  assert.deepEqual(reported, [['INBOX'], ['Old'], ['Sent'], ['Lists'], ['Bulk'], ['Bin']]);
+  assert.equal(page.hits.length, 6);
+});
+
+test('a canceled search closes its connection without reading more folders', async () => {
+  const fixture = makeSearchSocket([{ path: 'INBOX', uids: [6] }, { path: 'Later', uids: [7] }]);
+  const canceled = new AbortController();
+  await createMailTransport(fixture.connect).searchMessages(account, 'invoice', 20, undefined, {
+    onHits: () => canceled.abort(), signal: canceled.signal,
+  }).catch(() => {});
+  assert.ok(fixture.calls.every((call) => !/EXAMINE Later/.test(call)));
 });
 
 test('uses Gmail Inbox for actionable hits, then All Mail and Trash without repeating custom labels', async () => {

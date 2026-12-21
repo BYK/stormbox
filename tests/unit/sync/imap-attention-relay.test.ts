@@ -210,3 +210,35 @@ describe('IMAP relay batch client', () => {
     }
   });
 });
+
+describe('IMAP relay search client', () => {
+  const hit = (mailbox: string, uid: number) => ({ mailbox, uidValidity: '7', specialUse: null, message: { uid } });
+  const stream = (...lines: unknown[]) => new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(''),
+    { headers: { 'Content-Type': 'application/x-ndjson' } });
+
+  it('reports hits as folders finish and returns them with the cursor', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => stream(
+      { hits: [hit('INBOX', 1)] }, { hits: [hit('Archive', 2)] }, { done: true, nextCursor: 'more', incomplete: true },
+    ));
+    const onHits = vi.fn();
+    const page = await new AttentionRelay(fetcher).search('work', 'invoice', undefined, undefined, onHits);
+    expect(onHits.mock.calls.map(([hits]) => hits)).toEqual([[hit('INBOX', 1)], [hit('Archive', 2)]]);
+    expect(page).toEqual({ hits: [hit('INBOX', 1), hit('Archive', 2)], nextCursor: 'more', incomplete: true });
+    expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({ Accept: 'application/x-ndjson' });
+  });
+
+  it('accepts a relay that answers with one JSON page', async () => {
+    const page = { hits: [hit('INBOX', 1)], nextCursor: 'more' };
+    const relay = new AttentionRelay(vi.fn<typeof fetch>(async () => Response.json(page)));
+    await expect(relay.search('work', 'invoice')).resolves.toEqual(page);
+  });
+
+  it('rejects a streamed error and a truncated stream', async () => {
+    const failed = new AttentionRelay(vi.fn<typeof fetch>(async () => stream(
+      { hits: [hit('INBOX', 1)] }, { status: 504, body: { error: 'mail_timeout' } },
+    )));
+    await expect(failed.search('work', 'invoice')).rejects.toMatchObject({ status: 504, code: 'mail_timeout' });
+    const truncated = new AttentionRelay(vi.fn<typeof fetch>(async () => stream({ hits: [hit('INBOX', 1)] })));
+    await expect(truncated.search('work', 'invoice')).rejects.toThrow('did not finish');
+  });
+});

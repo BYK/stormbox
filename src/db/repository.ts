@@ -356,12 +356,13 @@ export class Repository {
       { ownerId, location, part, type, maxBytes, truncateAtMaxBytes, inlineImage }, { signal });
   }
 
-  searchImapMail(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal) {
-    return this._call<ImapSearchPage>(DB_RPC.IMAP_SEARCH, { ownerId, accountId, query, cursor }, { signal });
+  searchImapMail(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal,
+    onProgress?: (locations: ImapMessageLocation[]) => void) {
+    return this._call<ImapSearchPage>(DB_RPC.IMAP_SEARCH, { ownerId, accountId, query, cursor }, { signal, onProgress });
   }
 
-  searchDownloadedImapMail(ownerId: number, query: string, include: readonly ImapMessageLocation[] = []) {
-    return this.call<DownloadedImapSearchHit[]>(DB_RPC.IMAP_SEARCH_DOWNLOADED, { ownerId, query, include });
+  searchDownloadedImapMail(ownerId: number, query: string, include: readonly ImapMessageLocation[] = [], signal?: AbortSignal) {
+    return this._call<DownloadedImapSearchHit[]>(DB_RPC.IMAP_SEARCH_DOWNLOADED, { ownerId, query, include }, { signal });
   }
 
   mutateAttentionImapMessage(ownerId: number, location: ImapMessageLocation, action: ImapAttentionAction, undoable = false,
@@ -501,8 +502,8 @@ export class Repository {
     return this.call(DB_RPC.MESSAGE_LIST_FOR_VIEW, { accountId, folderId, sort, offset, limit });
   }
 
-  searchDownloadedJmapMail(accountId: number, query: string, position = 0) {
-    return this.call<JmapMailSearchHit[]>(DB_RPC.MESSAGE_SEARCH_DOWNLOADED, { accountId, query, position });
+  searchDownloadedJmapMail(accountId: number, query: string, position = 0, signal?: AbortSignal) {
+    return this._call<JmapMailSearchHit[]>(DB_RPC.MESSAGE_SEARCH_DOWNLOADED, { accountId, query, position }, { signal });
   }
 
   readJmapSearchHits(accountId: number, ids: readonly number[]) {

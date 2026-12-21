@@ -266,6 +266,17 @@ async function fetchSource(client: ImapFlow, uid: number, size: number | undefin
   return raw.source;
 }
 
+// Quoted terms are matched literally instead of as Gmail search operators.
+function gmailSearchQuery(terms: readonly string[]): string {
+  return terms.map((term) => term.replaceAll('"', ' ').trim()).filter(Boolean).map((term) => `"${term}"`).join(' ');
+}
+
+const SEARCH_ROLE_RANK: Record<string, number> = { '\\Archive': 1, '\\Sent': 2, '\\Drafts': 4, '\\Junk': 5, '\\Trash': 6 };
+
+function searchRank({ path, specialUse }: ImapFolder): number {
+  return path === 'INBOX' ? 0 : SEARCH_ROLE_RANK[specialUse ?? ''] ?? 3;
+}
+
 function beforeDeadline<T>(operation: Promise<T>, timeout: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const deadline = new Promise<never>((_, reject) => {
@@ -311,13 +322,17 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
   }
 
   async function withClient<T>(options: ImapConnection, task: (client: ImapFlow) => Promise<T>,
-    timeout = operationTimeout): Promise<T> {
+    timeout = operationTimeout, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     const client = makeClient(options);
+    const abort = () => client.close();
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       return await beforeDeadline(client.connect().then(() => task(client)), timeout);
     } catch (error) {
       throw connectionError(error);
     } finally {
+      signal?.removeEventListener('abort', abort);
       client.close();
     }
   }
@@ -444,9 +459,10 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       if (selected.exists === 0) return { hits: [] };
       const uidValidity = selected.uidValidity.toString();
       const uid = position?.beforeUid === undefined ? undefined : `1:${position.beforeUid - 1}`;
+      const gmraw = client.capabilities.has('X-GM-EXT-1') ? gmailSearchQuery(terms) : '';
       // SearchObject compiles nested OR and NOT. Apply an AND to the TEXT
       // terms through De Morgan's law so distinct fields can match.
-      const match = terms.length === 1 ? { text: terms[0] }
+      const match = gmraw ? { gmraw } : terms.length === 1 ? { text: terms[0] }
         : { not: { or: terms.map((text) => ({ not: { text } })) } };
       const matches = await client.search({ ...match, ...(uid ? { uid } : {}) }, { uid: true });
       if (!Array.isArray(matches)) throw new MailTransportError('mail_unavailable');
@@ -463,7 +479,8 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
     });
   }
 
-  function searchMessages(account: MailAccount, query: string, limit: number, position?: ImapSearchPosition) {
+  function searchMessages(account: MailAccount, query: string, limit: number, position?: ImapSearchPosition,
+    { onHits, signal }: { onHits?: (hits: ImapSearchHit[]) => void; signal?: AbortSignal } = {}) {
     const terms = mailSearchTerms(query);
     if (!terms.length) return Promise.resolve({ hits: [], next: undefined, incomplete: undefined });
     const deadline = Date.now() + syncTimeout;
@@ -474,7 +491,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
       const ordered = allMail
         ? [...folders.filter(({ path }) => path === 'INBOX'), allMail,
           ...folders.filter(({ specialUse }) => ['\\Junk', '\\Trash', '\\Drafts'].includes(specialUse ?? ''))]
-        : folders.sort((a, b) => Number(b.path === 'INBOX') - Number(a.path === 'INBOX') || a.path.localeCompare(b.path));
+        : folders.sort((a, b) => searchRank(a) - searchRank(b) || a.path.localeCompare(b.path));
       const start = position ? ordered.findIndex(({ path }) => path === position.mailbox) : 0;
       if (start < 0) throw new MailTransportError('mailbox_changed');
       const hits: ImapSearchHit[] = [];
@@ -495,6 +512,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
             Math.min(remaining, searchFolderTimeout),
           );
           hits.push(...page.hits);
+          if (page.hits.length) onHits?.(page.hits);
           if (page.next) {
             next = page.next;
             break;
@@ -512,7 +530,7 @@ export function createMailTransport(openSocket: SmtpConnect = connect, {
         ...(next ? { next: { ...next, incomplete } } : {}),
         ...(incomplete ? { incomplete: true } : {}),
       };
-    }, syncTimeout);
+    }, syncTimeout, signal);
   }
 
   async function listMailboxWindows(account: MailAccount, limit: number, maxFolders = 8, resumeAt = 0) {

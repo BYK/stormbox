@@ -6,7 +6,7 @@ import type { ParsedAddress } from '../../../utils/address-parse';
 const API_ROOT = '/api/imap/v1';
 const BATCH_LIMIT = 8;
 const BATCH_WAIT_MS = 8;
-const BATCH_STREAM_TYPE = 'application/x-ndjson';
+const STREAM_TYPE = 'application/x-ndjson';
 
 type BatchLane = 'mailboxes' | 'bodies' | 'writes' | 'prefetch';
 type DispatchMode = 'batch' | 'direct';
@@ -189,12 +189,9 @@ function isBatchResponse(item: unknown): item is BatchResponse {
     && Number.isInteger(item.status) && item.status >= 200 && item.status <= 599 && Object.hasOwn(item, 'body'));
 }
 
-async function readBatchStream(body: ReadableStream<Uint8Array>, size: number,
-  report: (item: BatchResponse, index: number) => void, rejectMissing: (index: number, error: unknown) => void,
-) {
+async function readJsonLines(body: ReadableStream<Uint8Array>, receive: (value: unknown) => void) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  const received = new Set<number>();
   let partial = '';
   try {
     for (;;) {
@@ -202,24 +199,39 @@ async function readBatchStream(body: ReadableStream<Uint8Array>, size: number,
       if (done) break;
       const lines = (partial + decoder.decode(value, { stream: true })).split('\n');
       partial = lines.pop() ?? '';
-      for (const line of lines) {
-        const item: unknown = JSON.parse(line);
-        if (!isBatchResponse(item) || !('index' in item) || typeof item.index !== 'number' || !Number.isInteger(item.index)
-          || item.index < 0 || item.index >= size || received.has(item.index)) {
-          throw new Error('The mail relay returned an invalid batch response.');
-        }
-        report(item, item.index);
-        received.add(item.index);
-      }
+      for (const line of lines) receive(JSON.parse(line));
     }
-    if (partial || decoder.decode() || received.size !== size) throw new Error('The mail relay did not finish the batch response.');
+    if (partial || decoder.decode()) throw new Error('The mail relay did not finish its response.');
   } catch (error) {
     void reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function streamedBody(response: Response) {
+  return response.headers.get('Content-Type')?.split(';', 1)[0] === STREAM_TYPE ? response.body : null;
+}
+
+async function readBatchStream(body: ReadableStream<Uint8Array>, size: number,
+  report: (item: BatchResponse, index: number) => void, rejectMissing: (index: number, error: unknown) => void,
+) {
+  const received = new Set<number>();
+  try {
+    await readJsonLines(body, (item) => {
+      if (!isBatchResponse(item) || !('index' in item) || typeof item.index !== 'number' || !Number.isInteger(item.index)
+        || item.index < 0 || item.index >= size || received.has(item.index)) {
+        throw new Error('The mail relay returned an invalid batch response.');
+      }
+      report(item, item.index);
+      received.add(item.index);
+    });
+    if (received.size !== size) throw new Error('The mail relay did not finish the batch response.');
+  } catch (error) {
     for (let index = 0; index < size; index += 1) {
       if (!received.has(index)) rejectMissing(index, error);
     }
-  } finally {
-    reader.releaseLock();
   }
 }
 
@@ -315,11 +327,29 @@ export class AttentionRelay {
     return window;
   }
 
-  async search(accountId: string, query: string, cursor?: string, signal?: AbortSignal): Promise<ImapSearchPage> {
+  async search(accountId: string, query: string, cursor?: string, signal?: AbortSignal,
+    onHits?: (hits: ImapSearchHit[]) => void): Promise<ImapSearchPage> {
     const response = await this.request(`/accounts/${encodeURIComponent(accountId)}/search`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: STREAM_TYPE },
       body: JSON.stringify({ query, cursor }), signal,
     });
+    const stream = streamedBody(response);
+    if (stream) {
+      const hits: ImapSearchHit[] = [];
+      let end: Omit<ImapSearchPage, 'hits'> | undefined;
+      await readJsonLines(stream, (line) => {
+        if (isBatchResponse(line)) throw this.relayError(line.status, errorCode(line.body));
+        const part = line as { hits?: unknown; done?: unknown; nextCursor?: string; incomplete?: boolean } | null;
+        if (Array.isArray(part?.hits)) {
+          hits.push(...part.hits);
+          onHits?.(part.hits);
+        } else if (part?.done === true) {
+          end = { nextCursor: part.nextCursor, incomplete: part.incomplete };
+        } else throw new Error('The mail relay returned invalid search results.');
+      });
+      if (!end) throw new Error('The mail relay did not finish the search.');
+      return { hits, ...end };
+    }
     const page = await response.json();
     if (!Array.isArray(page?.hits)) throw new Error('The mail relay did not return search results.');
     return page;
@@ -441,7 +471,7 @@ export class AttentionRelay {
     }
     for (const { onDispatch } of items) onDispatch?.('batch');
     const response = await this.rawRequest('/batch', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: BATCH_STREAM_TYPE },
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: STREAM_TYPE },
       body: JSON.stringify({ requests: items.map(({ request }) => request) }),
     });
     if (!response.ok) {
@@ -463,8 +493,9 @@ export class AttentionRelay {
       else if ((lane === 'bodies' || lane === 'prefetch') && status === 413 && code === 'batch_body_limit') sendOne(item);
       else item.reject(this.relayError(status, code));
     };
-    if (response.headers.get('Content-Type')?.split(';', 1)[0] === BATCH_STREAM_TYPE && response.body) {
-      await readBatchStream(response.body, items.length, report, (index, error) => items[index].reject(error));
+    const stream = streamedBody(response);
+    if (stream) {
+      await readBatchStream(stream, items.length, report, (index, error) => items[index].reject(error));
       return;
     }
     const result = await response.json() as { responses?: unknown } | null;

@@ -1,7 +1,7 @@
 import { MUTATION_TYPE } from '../constants/states';
 import { MAIL_UNDO_MS } from '../constants/mail-actions';
 import {
-  AttentionRelay, AttentionRelayError, isTransientImapError, type AttentionImapDraft, type ImapAttentionAction, type ImapMessageLocation, type ImapSearchPage,
+  AttentionRelay, AttentionRelayError, isTransientImapError, type AttentionImapDraft, type ImapAttentionAction, type ImapMessageLocation, type ImapSearchHit, type ImapSearchPage,
   type RelayAccount, type RelayAccountInput, type RelayAccountSettings, type RelayFolder, type RelayMessage, type RelayMessageBody, type RelayWindow,
 } from '../sync/backends/imap/attention-relay';
 import { describeImapAction, isImapMove, projectImapAction } from '../sync/backends/imap/project-action';
@@ -680,7 +680,8 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     broadcaster.touch(TABLE_FAMILIES.ATTENTION);
   }
 
-  async function searchImap(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal): Promise<ImapSearchPage> {
+  async function searchImap(ownerId: number, accountId: string, query: string, cursor?: string, signal?: AbortSignal,
+    onSaved?: (locations: ImapMessageLocation[]) => void): Promise<ImapSearchPage> {
     if (!mailSearchTerms(query).length) return { hits: [] };
     const version = settingsVersion(ownerId);
     await requirePairing(ownerId);
@@ -691,15 +692,22 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted();
       const result = await trackMailboxActivity(ownerId, accountId, false, async (canPublish) => {
-        const page = await relay.search(accountId, query, cursor, signal);
+        const save = (hits: ImapSearchHit[]) => engine.transaction(async (tx) => {
+          if (version !== settingsVersion(ownerId) || signal?.aborted || !canPublish()) return false;
+          if (hits.length) await saveImapSearchHits(tx, ownerId, accountId, hits);
+          return true;
+        });
+        const saving: Promise<void>[] = [];
+        const page = await relay.search(accountId, query, cursor, signal, onSaved && ((hits) => {
+          saving.push(save(hits).then((saved) => {
+            if (saved && canPublish()) onSaved(hits.map(({ mailbox, uidValidity, message }) => ({ accountId, mailbox, uidValidity, uid: message.uid })));
+          }).catch(() => {}));
+        }));
+        await Promise.all(saving);
         signal?.throwIfAborted();
         if (version !== settingsVersion(ownerId)) return { hits: [] };
         if (!canPublish()) return;
-        const saved = await engine.transaction(async (tx) => {
-          if (version !== settingsVersion(ownerId) || signal?.aborted || !canPublish()) return false;
-          if (page.hits.length) await saveImapSearchHits(tx, ownerId, accountId, page.hits);
-          return true;
-        });
+        const saved = await save(page.hits);
         return saved && canPublish() ? page : undefined;
       });
       signal?.throwIfAborted();
@@ -1086,8 +1094,11 @@ export function makeAttentionHandlers(engine: Engine, broadcaster: { touch: (tab
     [DB_RPC.IMAP_SEARCH]: ({ ownerId, accountId, query, cursor }: {
       ownerId: number; accountId: string; query: string; cursor?: string;
     }, context?: RpcHandlerContext) =>
-      searchImap(ownerId, accountId, query, cursor, context?.signal),
-    [DB_RPC.IMAP_SEARCH_DOWNLOADED]: ({ ownerId, query, include = [] }) => engine.transaction(async (tx) => {
+      searchImap(ownerId, accountId, query, cursor, context?.signal, context?.reportProgress),
+    [DB_RPC.IMAP_SEARCH_DOWNLOADED]: (
+      { ownerId, query, include = [] }, context?: RpcHandlerContext,
+    ) => engine.transaction(async (tx) => {
+      context?.signal?.throwIfAborted();
       const hits = await readImapSearchHits(tx, ownerId, query, include);
       const actions = await pendingActions(tx, ownerId);
       return hits.flatMap((hit) => {

@@ -151,6 +151,30 @@ describe('Attention cache', () => {
     await expect(handlers[DB_RPC.IMAP_SEARCH_DOWNLOADED]({ ownerId: 2, query: 'Old invoice', include: [location] })).resolves.toEqual([]);
   });
 
+  it('makes streamed search hits readable before the search finishes', async () => {
+    const { handlers, fetcher } = fakeRelay();
+    await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });
+    const answer = fetcher.getMockImplementation()!;
+    let finish!: () => void;
+    fetcher.mockImplementation(async (url, init) => {
+      if (!url.endsWith('/work/search')) return answer(url, init);
+      const line = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value)}\n`);
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(line({ hits: [{ mailbox: 'Archive', uidValidity: '19', specialUse: null,
+          message: { uid: 12, subject: 'Old invoice', receivedAt: '2020-01-01T00:00:00Z' } }] }));
+        finish = () => { controller.enqueue(line({ done: true })); controller.close(); };
+      } }), { headers: { 'Content-Type': 'application/x-ndjson' } });
+    });
+    const reportProgress = vi.fn();
+    const search = handlers[DB_RPC.IMAP_SEARCH]({ ownerId, accountId: 'work', query: 'invoice' }, { reportProgress });
+    const location = { accountId: 'work', mailbox: 'Archive', uidValidity: '19', uid: 12 };
+    await vi.waitFor(() => expect(reportProgress).toHaveBeenCalledWith([location]));
+    await expect(handlers[DB_RPC.IMAP_SEARCH_DOWNLOADED]({ ownerId, query: 'invoice', include: [location] }))
+      .resolves.toHaveLength(1);
+    finish();
+    await expect(search).resolves.toMatchObject({ hits: [{ mailbox: 'Archive' }] });
+  });
+
   it('retries a search snapshot that overlaps an edit and keeps a deleted result out of the cache', async () => {
     const { handlers, fetcher, server } = fakeRelay();
     await handlers[DB_RPC.ATTENTION_PAIR]({ ownerId, accessToken: 'test' });

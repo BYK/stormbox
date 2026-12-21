@@ -26,7 +26,7 @@ const RELAY = '/api/imap/v1';
 const MAX_BATCH_ITEMS = 8;
 const BATCH_BODY_BYTES = 8 * 1024 * 1024;
 const BATCH_TIMEOUT = 20_000;
-const BATCH_STREAM_TYPE = 'application/x-ndjson';
+const STREAM_TYPE = 'application/x-ndjson';
 
 function accountObject(env: Env, account: JmapAccount) {
   return env.MAILBOXES.getByName(account.id);
@@ -166,6 +166,34 @@ function readSearchPosition(cursor: unknown, binding: string): ImapSearchPositio
   throw new HttpError(400, 'invalid_search_cursor');
 }
 
+// Sends each value as one line of JSON as soon as it is available.
+function streamResponse(run: (send: (value: unknown) => void) => Promise<void>, onCancel?: () => void): Response {
+  const encoder = new TextEncoder();
+  let ended = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (value: unknown) => {
+        if (!ended) controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
+      };
+      void run(send).then(() => {
+        if (!ended) controller.close();
+        ended = true;
+      }, (error) => {
+        if (!ended) controller.error(error);
+        ended = true;
+      });
+    },
+    cancel() {
+      ended = true;
+      onCancel?.();
+    },
+  });
+  return new Response(body, { headers: {
+    'Cache-Control': 'no-store, no-transform', 'Content-Type': STREAM_TYPE,
+    'X-Content-Type-Options': 'nosniff', Vary: 'Accept',
+  } });
+}
+
 async function searchAccount(request: Request, account: MailAccount) {
   const input = await readJson(request, 16_384);
   const query = typeof input?.query === 'string' ? input.query.trim() : '';
@@ -173,9 +201,27 @@ async function searchAccount(request: Request, account: MailAccount) {
   const limit: number = input.limit === undefined ? 50 : input.limit;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, 'invalid_number');
   const binding = createHash('sha256').update(JSON.stringify([account.id, query])).digest('base64url');
-  const { next, ...page } = await searchMessages(account, query, limit, readSearchPosition(input.cursor, binding));
-  const nextCursor = next ? Buffer.from(JSON.stringify({ ...next, binding })).toString('base64url') : undefined;
-  return json({ ...page, ...(nextCursor ? { nextCursor } : {}) });
+  const position = readSearchPosition(input.cursor, binding);
+  const pageEnd = ({ next, incomplete }: Awaited<ReturnType<typeof searchMessages>>) => ({
+    ...(incomplete ? { incomplete } : {}),
+    ...(next ? { nextCursor: Buffer.from(JSON.stringify({ ...next, binding })).toString('base64url') } : {}),
+  });
+  if (request.headers.get('Accept') !== STREAM_TYPE) {
+    const page = await searchMessages(account, query, limit, position);
+    return json({ hits: page.hits, ...pageEnd(page) }, 200, { Vary: 'Accept' });
+  }
+
+  const canceled = new AbortController();
+  return streamResponse(async (send) => {
+    try {
+      const page = await searchMessages(account, query, limit, position, {
+        onHits: (hits) => send({ hits }), signal: canceled.signal,
+      });
+      send({ done: true, ...pageEnd(page) });
+    } catch (error) {
+      send(errorResult(error));
+    }
+  }, () => canceled.abort());
 }
 
 async function folderWindow(env: Env, account: MailAccount, managed: boolean, mailbox: string, limit: number) {
@@ -362,35 +408,21 @@ async function relayBatch(request: Request, url: URL, env: Env): Promise<Respons
     return Promise.all([execute(report), execute(report)]);
   }
 
-  if (request.headers.get('Accept') !== BATCH_STREAM_TYPE) {
+  if (request.headers.get('Accept') !== STREAM_TYPE) {
     await executeBatch((index, result) => { results[index] ??= result; });
     return json({ responses: results }, 200, { Vary: 'Accept' });
   }
 
-  const encoder = new TextEncoder();
   const emitted = new Set<number>();
-  let canceled = false;
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      function report(index: number, result: BatchResult) {
-        if (canceled || emitted.has(index)) return;
-        controller.enqueue(encoder.encode(`${JSON.stringify({ index, ...result })}\n`));
-        emitted.add(index);
-      }
-      results.forEach((result, index) => report(index, result));
-      void executeBatch(report).then(() => {
-        if (!canceled) controller.close();
-      }, (error) => {
-        canceled = true;
-        controller.error(error);
-      });
-    },
-    cancel() { canceled = true; },
+  return streamResponse(async (send) => {
+    function report(index: number, result: BatchResult) {
+      if (emitted.has(index)) return;
+      send({ index, ...result });
+      emitted.add(index);
+    }
+    results.forEach((result, index) => report(index, result));
+    await executeBatch(report);
   });
-  return new Response(body, { headers: {
-    'Cache-Control': 'no-store, no-transform', 'Content-Type': BATCH_STREAM_TYPE,
-    'X-Content-Type-Options': 'nosniff', Vary: 'Accept',
-  } });
 }
 
 async function relay(request: Request, url: URL, env: Env): Promise<Response> {
