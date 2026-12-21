@@ -17,6 +17,7 @@ import {
   getManagedAccount, listManagedAccounts, listManagedIds, managedAccountInput, registerManagedAccount, removeManagedAccount,
 } from './managed-accounts';
 import { handlePush, hasPushSubscribers } from './push';
+import { senderPicture } from './sender-pictures';
 
 export { AccountState } from './account';
 export { ManagedAccounts } from './managed-accounts';
@@ -461,6 +462,9 @@ async function relay(request: Request, url: URL, env: Env): Promise<Response> {
     ? authorization(request, env, true)
     : pairedAuthorization(request, env);
   if (!authorized) throw new HttpError(401, 'unauthorized');
+  if (parts.length === 2 && parts[0] === 'sender-pictures' && request.method === 'GET') {
+    return senderPicture(parts[1], url.searchParams.get('domain'));
+  }
   const accounts = mailAccounts(env);
   const [resource, id, subresource, uid] = parts;
   if (resource !== 'accounts') throw new HttpError(404, 'not_found');

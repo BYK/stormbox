@@ -123,6 +123,11 @@ zone. The route applies only to that path prefix, so Pages continues to host
 mail and the PWA. The separate `jmap.byk.im` Thundermail bridge continues to
 serve the primary account and Sieve rules.
 
+The same route serves sender pictures at `/api/imap/v1/sender-pictures/*`.
+Deploy the Worker before the web app. Each new sender costs one Worker
+request and at most five provider lookups, and the browser keeps the answer
+for days. The lookup needs no binding, secret, or paid feature.
+
 Check the published app and API paths:
 
 ```sh

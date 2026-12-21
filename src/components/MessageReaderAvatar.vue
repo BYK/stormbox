@@ -1,18 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-
-import { useSenderAvatars } from '../composables/useSenderAvatars';
+import { useSenderAvatar } from '../composables/useSenderAvatars';
 
 const props = defineProps<{ sender: string | null | undefined }>();
-const { senderAvatar, onAvatarError } = useSenderAvatars();
-const avatar = computed(() => senderAvatar(props.sender));
+const { avatar, onAvatarError } = useSenderAvatar(() => props.sender);
 </script>
 
 <template>
   <span class="message-reader-avatar" :style="avatar.style" aria-hidden="true">
     <span>{{ avatar.initials }}</span>
     <img v-if="avatar.imageUrl" :src="avatar.imageUrl" alt="" loading="lazy" decoding="async"
-      referrerpolicy="no-referrer" @error="onAvatarError(sender)" />
+      referrerpolicy="no-referrer" @error="onAvatarError(avatar.imageUrl)" />
   </span>
 </template>
 

@@ -3933,6 +3933,9 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
                   WHERE ce.contact_id = c.id
                   ORDER BY is_preferred DESC, position
                   LIMIT 1) AS email,
+                (SELECT json_group_array(email ORDER BY position)
+                   FROM contact_emails ce
+                  WHERE ce.contact_id = c.id) AS emails_json,
                 (SELECT map_key FROM contact_media cm
                   WHERE cm.contact_id = c.id AND cm.kind = 'photo'
                   ORDER BY pref IS NULL, pref, position
@@ -3966,6 +3969,7 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
       );
       return rows.map((row) => {
         const {
+          emails_json: emailsJson,
           photo_map_key: photoMapKey,
           photo_uri: photoUri,
           photo_blob_id: photoBlobId,
@@ -3975,6 +3979,7 @@ export function makeHandlers(engine: any, broadcaster: any = noopBroadcaster(), 
         } = row;
         return {
           ...contact,
+          emails: JSON.parse(emailsJson),
           addressbook_ids: splitIds(row.addressbook_ids),
           photo: photoMapKey
             ? {

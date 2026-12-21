@@ -36,6 +36,7 @@ import {
   useMessageColumnsStore,
 } from './stores/message-columns-store';
 import { useContactsStore } from './stores/contacts-store';
+import { provideContactPhotos } from './composables/useSenderAvatars';
 import { COMPOSE_PRESENTATION, useComposeStore } from './stores/compose-store';
 import { useSettingsStore } from './stores/settings-store';
 import { AUTH_STATE } from './constants/states';
@@ -79,6 +80,7 @@ const authStore = useAuthStore();
 const mailStore = useMailStore();
 const columnsStore = useMessageColumnsStore();
 const contactsStore = useContactsStore();
+provideContactPhotos(() => contactsStore.contacts);
 const composeStore = useComposeStore();
 const settingsStore = useSettingsStore();
 const beaconStore = useFeatureBeaconsStore();
