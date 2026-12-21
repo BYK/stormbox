@@ -76,6 +76,10 @@ Why IndexedDB rather than OPFS:
 - `IDBBatchAtomicVFS` works in any worker context and stays within
   a factor of two between Chromium and Firefox on typical workloads.
 
+`PRAGMA temp_store=MEMORY` keeps statement journals out of the VFS. SQLite
+spills a statement journal over 64 KiB to a file in many small appends, and
+each append rewrites a whole IndexedDB block, which delays the next COMMIT.
+
 `PRAGMA journal_mode=WAL` is not set: with `IDBBatchAtomicVFS` it has
 no effect. `PRAGMA synchronous=NORMAL` is kept as a documented
 performance win for this VFS.

@@ -517,12 +517,28 @@ const bulkActionItems = computed(() => availableBulkActions.value.filter(({ id }
   return true;
 }));
 
+// `folderId:destination` pairs a message can be filed to. The set is kept
+// until a pair changes, so folder count updates do not render every row again.
+const filingTargets = computed<ReadonlySet<string>>((previous) => {
+  const targets = new Set<string>();
+  const accepting = new Set<string>();
+  const capabilities = mailStore.folders.map((folder) => ({ folder, allowed: folderCapabilities(folder, props.ownerId) }));
+  for (const { folder, allowed } of capabilities) {
+    if (folder.role && allowed.mayAddItems) accepting.add(`${folder.account_id}:${folder.role}`);
+  }
+  for (const { folder, allowed } of capabilities) {
+    if (!allowed.mayRemoveItems) continue;
+    for (const destination of ['archive', 'trash', 'junk']) {
+      if (folder.role === destination ? destination === 'trash' : accepting.has(`${folder.account_id}:${destination}`)) {
+        targets.add(`${folder.id}:${destination}`);
+      }
+    }
+  }
+  return previous?.size === targets.size && [...targets].every((target) => previous.has(target)) ? previous : targets;
+});
+
 function canFileJmap(entry: Extract<ThreadEntry, { kind: 'jmap' }>, destination: 'archive' | 'trash' | 'junk') {
-  const source = mailStore.folders.find(({ id }) => id === entry.folder.id);
-  if (!source || !folderCapabilities(source, props.ownerId).mayRemoveItems) return false;
-  if (source.role === destination) return destination === 'trash';
-  const target = mailStore.folders.find((folder) => folder.account_id === source.account_id && folder.role === destination);
-  return Boolean(target && folderCapabilities(target, props.ownerId).mayAddItems);
+  return filingTargets.value.has(`${entry.folder.id}:${destination}`);
 }
 
 function imapEntryRole(entry: ReturnType<typeof imapEntry>) {
@@ -555,10 +571,12 @@ function toggleImapThreads() {
 
 function rowContext(entry: ThreadEntry) {
   if (searchLocation.value) {
-    const folderName = entry.kind === 'jmap' ? entry.folder.name : entry.entry.location.mailbox;
+    const folderName = entry.kind === 'jmap' ? entry.folder.name
+      : imapEntryRole(entry.entry) === 'inbox' ? inbox.name : entry.entry.location.mailbox;
     const address = entry.kind === 'jmap' ? searchSources.value.find(({ kind, id }) => kind === 'jmap' && id === entry.row.account_id)?.label
       : entry.entry.account.address;
-    return [address, folderName, recipientLabel(entry.row)].filter(Boolean).join(' · ');
+    const recipients = recipientLabel(entry.row);
+    return [address, folderName, recipients.toLowerCase() === address?.toLowerCase() ? '' : recipients].filter(Boolean).join(' · ');
   }
   return unified.value ? recipientLabel(entry.row) : undefined;
 }

@@ -32,6 +32,22 @@ function bundle(id: string, status: TriageBundle['status'], subject: string): Tr
 afterEach(() => vi.useRealTimers());
 
 describe('AttentionInbox', () => {
+  it('mounts long lists in pages while counts and select all cover every bundle', async () => {
+    const bundles = Array.from({ length: 100 }, (_, index) => bundle(`m${index}`, 'action', `Subject ${index}`));
+    const wrapper = mount(AttentionInbox, { props: { bundles } });
+    expect(wrapper.findAll('.attention-inbox__bundle')).toHaveLength(40);
+    expect(wrapper.get('[aria-pressed="true"]').attributes('aria-label')).toBe('Attention 100');
+    await wrapper.get('.attention-inbox').trigger('keydown', { key: 'a', ctrlKey: true });
+    expect(wrapper.text()).toContain('100');
+    await wrapper.setProps({ openBundleId: 'm70' });
+    expect(wrapper.findAll('.attention-inbox__bundle').length).toBeGreaterThan(70);
+  });
+
+  it('leaves the default classification reason out of the row', () => {
+    const uncertain = { ...bundle('maybe', 'uncertain', 'Hello'), reason: 'May need your attention' };
+    expect(mount(AttentionInbox, { props: { bundles: [uncertain] } }).text()).not.toContain('May need your attention');
+  });
+
   it('preserves the filter bar while grouping active, routine, and handled bundles', async () => {
     const wrapper = mount(AttentionInbox, {
       props: {

@@ -108,6 +108,7 @@ export interface BulkOperationState {
 // positional reads. ~100 metadata records per Email/get is well below
 // the ~50KB-per-record envelope and fits in one WS frame.
 const PAGE_SIZE = 100;
+const FOLDER_PROGRESS_INTERVAL_MS = 250;
 
 /** Selection size above which the UI shows blocking bulk progress. */
 const BULK_OPERATION_PROGRESS_THRESHOLD = 500;
@@ -956,7 +957,9 @@ export const useMailStore = defineStore('mail', () => {
    * Single-flight + dirty-flag means a burst of N broadcasts produces
    * at most two sweeps: the one that was inflight when the burst
    * started, plus a single trailing re-run that covers everything
-   * that happened during the inflight sweep.
+   * that happened during the inflight sweep. The re-run waits
+   * FOLDER_PROGRESS_INTERVAL_MS so a fast local database cannot turn
+   * the sweeps into a continuous loop.
    */
   function refreshFolderProgress() {
     if (refreshFolderProgressInflight) {
@@ -968,6 +971,7 @@ export const useMailStore = defineStore('mail', () => {
         do {
           refreshFolderProgressDirty = false;
           await Promise.all([_refreshFolderProgress(), refreshTagCounts()]);
+          if (refreshFolderProgressDirty) await new Promise((resolve) => { setTimeout(resolve, FOLDER_PROGRESS_INTERVAL_MS); });
         } while (refreshFolderProgressDirty);
       } finally {
         refreshFolderProgressInflight = null;

@@ -18,6 +18,15 @@ type SearchPage = {
 };
 const sourceKey = (source: Source) => `${source.kind}:${source.id}`;
 
+/** Returns `previous` when a cache read found nothing new, so rows are not rendered again. */
+function unlessChanged<T>(previous: T[], next: T[], shown: (hit: T) => unknown = (hit) => hit): T[] {
+  return previous.length === next.length
+    && next.every((hit, index) => JSON.stringify(shown(hit)) === JSON.stringify(shown(previous[index]))) ? previous : next;
+}
+
+// Folder counts and index progress change throughout a sync and are not part of a result row.
+const shownJmapHit = ({ folder, row }: JmapMailSearchHit) => [folder.id, folder.name, folder.role, row];
+
 export function useMailSearch(
   ownerId: number,
   query: Readonly<Ref<string>>,
@@ -91,7 +100,7 @@ export function useMailSearch(
     const hits = await repository.searchDownloadedImapMail(ownerId, activeQuery, include, session.signal);
     if (session === current && !session.signal.aborted && sequence === cacheSequence) {
       const previous = imap.value;
-      imap.value = hits;
+      imap.value = unlessChanged(previous, hits);
       reconcile([...previous, ...include, ...hits]);
     }
   }
@@ -117,7 +126,8 @@ export function useMailSearch(
         const hits = await repository.readJmapSearchHits(source.id, pin ? [...new Set([...ids, pin.row.id])] : ids);
         if (session !== current || session.signal.aborted || pages.get(key) !== page) return;
         if (pin && pinnedJmap.value === pin) pinnedJmap.value = hits.find(({ row }) => row.id === pin.row.id);
-        if (page) pages.set(key, { ...page, jmap: hits.filter(({ row }) => currentIds.has(row.id)) });
+        const jmap = hits.filter(({ row }) => currentIds.has(row.id));
+        if (page?.jmap && unlessChanged(page.jmap, jmap, shownJmapHit) !== page.jmap) pages.set(key, { ...page, jmap });
       })).finally(() => { cachedLoading = false; });
     }, 50);
   }

@@ -118,9 +118,11 @@ function classifyContent(message: TriageMessage): TriageClassification {
   return {
     disposition: 'uncertain',
     baseScore: 48 + (message.directRecipient ? 7 : 0) + (urgent ? 16 : 0),
-    reason: urgent ? 'Time-sensitive wording' : 'May need your attention',
+    reason: urgent ? 'Time-sensitive wording' : DEFAULT_ATTENTION_REASON,
   };
 }
+
+export const DEFAULT_ATTENTION_REASON = 'May need your attention';
 
 export function priorityForScore(score: number): TriagePriority {
   return PRIORITIES[priorityIndex(score)];

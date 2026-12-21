@@ -701,7 +701,7 @@ onBeforeUnmount(() => {
     <div ref="list" v-show="!maximized" class="unified-attention__list">
       <AttentionInbox
         :bundles="bundles"
-        :loading="loading"
+        :loading="loading || (busy && !bundles.length)"
         :error="error"
         :status="statusText"
         :filter="currentFilter"

@@ -708,7 +708,6 @@ Notes:
 - Contact-detail and media tables keep ordered `position` keys and unique `map_key` indexes so JSContact map entries survive round-trips. Migration 009 enforces the anniversary date-kind CHECK. Migration 014 adds media and clears the ContactCard sync state so existing server photos are projected without changing contact row ids. Migration 015 adds AddressBook ordering and fail-closed delete rights.
 - Migrated contact addresses keep `email_key = NULL` and migrated contacts have no search-token rows. Bootstrap's full contact sync writes both through the application tokenizer, avoiding SQLite's ASCII-only `lower()` and different punctuation rules.
 - If the selected wa-sqlite build lacks an extension we want, avoid depending on SQLite JSON functions for correctness. JSON columns are storage envelopes; hot query fields are normal columns.
-- FTS should not be in the first schema unless we decide local full-text search is in scope. The MVP scope says advanced search is out of scope.
 
 ## Common Operations and Indexes
 
@@ -826,6 +825,19 @@ ORDER BY m.received_at DESC;
 
 Driven off `message_addresses_email` for the lookup, sort fulfilled by `messages_account_received` if the engine chooses to use it for the order. This is the path future "show emails from X" features take, and it's the reason addresses live in their own table at all rather than in JSON on the message row.
 
+### Search in downloaded mail
+
+`message_search` is a contentless FTS5 table with the trigram tokenizer. One
+row per message covers its subject, preview, addresses and downloaded bodies.
+Triggers on `messages` and `body_values` record changed message ids in
+`message_search_pending`, and the shared worker indexes those ids in small
+batches between other work (`src/db/message-search-index.ts`).
+
+A search reads candidates from the index plus every pending id, then checks
+each candidate with the substring match. Results are therefore complete while
+the index is still being built. Terms shorter than three characters skip the
+index and scan.
+
 ### Folder by role
 
 "Where is the inbox/sent/drafts/trash for this account?"
@@ -877,7 +889,6 @@ implemented yet.
 ### Operations we deliberately do not index for
 
 - **Sort by subject across an account.** JMAP `Email/query` with `sort: subject` returns an authoritative order; we cache it via `query_views`/`query_view_items`. A `messages(subject)` index is read rarely enough that the write cost isn't justified.
-- **Body full-text search.** Out of scope for MVP. When added, the right tool is FTS5 over `messages(subject, preview)` and `body_values(value)`, not a B-tree index.
 - **Threaded folder list with collapsed conversations.** JMAP's `Email/query` with `collapseThreads: true` returns the threads-in-folder ordering; we cache it as a query view. There is no client-side computation that would benefit from a different index.
 - **Cross-folder unified inbox.** Already supported by `messages_account_received` if needed; no folder index required.
 

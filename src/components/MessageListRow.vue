@@ -214,7 +214,7 @@ const rowLabel = computed(() => [
       'msg-list__row--swiping': swiping,
       'msg-list__row--swipe-dragging': swiping && swipe?.dragging.value,
     }"
-    :style="[inFlow ? { minHeight: minRowHeight } : {
+    :style="[inFlow ? { '--row-min-height': minRowHeight } : {
       position: 'absolute',
       top: '0px',
       left: '0px',
@@ -472,7 +472,7 @@ const rowLabel = computed(() => [
 .msg-list__item.has-tag-menu { background: var(--rowHover); }
 .msg-list__item--with-controls { background: var(--panel); }
 .msg-list__item--in-flow {
-  min-height: inherit;
+  min-height: var(--row-min-height);
 }
 .msg-list__row--nested { margin-inline-start: 14px; border-inline-start: 1px solid var(--border); }
 [data-message-row-swipe] > .msg-list__row-content > .msg-list__item {

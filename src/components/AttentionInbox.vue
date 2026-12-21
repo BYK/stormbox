@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Bell, Check, CircleAlert, Mail, MailOpen, Star, Trash2 } from '@lucide/vue';
-import { useElementSize } from '@vueuse/core';
+import { useElementSize, useInfiniteScroll } from '@vueuse/core';
 import { computed, nextTick, ref, shallowReactive, useId, watch, watchPostEffect } from 'vue';
 
 import { useListSelection } from '../composables/useListSelection';
@@ -10,7 +10,7 @@ import { provideSenderAvatars } from '../composables/useSenderAvatars';
 import type { ImapAttentionAction } from '../sync/backends/imap/attention-relay';
 import { browserTriageMessageKey } from '../triage/browser-model';
 import { UNTIL_NEW_ACTIVITY } from '../triage/snooze-time';
-import type { TriageBundle, TriageMessage } from '../triage/smart-sort';
+import { DEFAULT_ATTENTION_REASON, type TriageBundle, type TriageMessage } from '../triage/smart-sort';
 import { closeContainingDropdown } from '../utils/dropdown';
 import { threadSubject } from '../utils/mail-threads';
 import { CARD_LAYOUT_WIDTH, CARD_ROW_HEIGHT, ROW_HEIGHT, conversationRow, recipientLabel, type MessageRowLike } from '../utils/message-row-presentation';
@@ -119,6 +119,22 @@ const bundlesByFilter = computed(() => {
   return groups;
 });
 const visibleBundles = computed(() => bundlesByFilter.value[selectedFilter.value]);
+// Rows mount in pages. Selection and counts cover every visible bundle.
+const RENDER_PAGE = 40;
+const renderLimit = ref(RENDER_PAGE);
+const scrollEl = ref<HTMLElement | null>(null);
+const renderedBundles = computed(() => visibleBundles.value.slice(0, renderLimit.value));
+const openBundleIndex = computed(() => {
+  const open = props.openMessage && browserTriageMessageKey(props.openMessage);
+  return visibleBundles.value.findIndex(({ id, messages }) => id === props.openBundleId
+    || (open !== undefined && messages.some(({ message }) => browserTriageMessageKey(message) === open)));
+});
+watch(openBundleIndex, (index) => {
+  if (index >= renderLimit.value) renderLimit.value = index + RENDER_PAGE;
+}, { immediate: true });
+useInfiniteScroll(scrollEl, () => { renderLimit.value += RENDER_PAGE; }, {
+  distance: 800, interval: 0, canLoadMore: () => renderLimit.value < visibleBundles.value.length,
+});
 const stackSubjects = computed(() => new Map(visibleBundles.value.filter(({ messages }) => messages.length > 1).map(({ id, messages }) => [
   id, threadSubject(messages.at(-1)?.message.subject),
 ])));
@@ -203,6 +219,8 @@ function filterName(filter: typeof filters[number]): string {
 function selectFilter(filter: Filter) {
   if (filter === selectedFilter.value) return;
   selectedFilter.value = filter;
+  renderLimit.value = Math.max(RENDER_PAGE, openBundleIndex.value + 1);
+  scrollEl.value?.scrollTo?.({ top: 0 });
   emit('filter-change', filter);
 }
 
@@ -257,12 +275,16 @@ function swipeBundle(bundle: TriageBundle, action: MessageSwipeAction, trigger: 
 
 function bundleContext(bundle: TriageBundle): string {
   const status = bundle.status === 'snoozed' ? snoozeLabel(bundle.snoozedUntil)
-    : bundle.status === 'done' ? 'Done' : bundle.reason;
+    : bundle.status === 'done' ? 'Done' : reasonLabel(bundle.reason);
   return [
     recipientLabel(rowFor(bundle.messages[0].message)),
     bundle.status === 'action' ? bundle.priority : '',
     status,
   ].filter(Boolean).join(' · ');
+}
+
+function reasonLabel(reason: string): string {
+  return reason === DEFAULT_ATTENTION_REASON ? '' : reason;
 }
 
 function detailId(bundle: TriageBundle): string {
@@ -402,13 +424,13 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
         </div>
       </template>
     </SelectableListHeader>
-    <div class="attention-inbox__scroll" :aria-busy="loading" @scroll="closeSwipe">
+    <div ref="scrollEl" class="attention-inbox__scroll" :aria-busy="loading" @scroll="closeSwipe">
       <p v-if="!loading && visibleBundles.length === 0" class="attention-inbox__status">
         {{ emptyMessage }}
       </p>
       <ul v-if="visibleBundles.length > 0" class="attention-inbox__bundles msg-list__items">
         <MessageListRow
-          v-for="bundle in visibleBundles"
+          v-for="bundle in renderedBundles"
           :key="bundle.id"
           class="attention-inbox__bundle"
           :swipe-actions="canSwipe(bundle) ? attentionSwipe : undefined"
@@ -479,7 +501,7 @@ function applyBundleAction(bundle: TriageBundle, action: ImapAttentionAction, ev
                 :selected="messageChecked(item.message)"
                 nested
                 :draggable="false"
-                :context="[recipientLabel(rowFor(item.message)), item.classification.reason].filter(Boolean).join(' · ')"
+                :context="[recipientLabel(rowFor(item.message)), reasonLabel(item.classification.reason)].filter(Boolean).join(' · ')"
                 :tag-definitions="tagDefinitions"
                 :additional-tags="additionalTags?.get(browserTriageMessageKey(item.message))"
                 @row-click="(_event, trigger) => emit('open', item.message, trigger)"

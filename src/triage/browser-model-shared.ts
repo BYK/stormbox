@@ -1,4 +1,4 @@
-import type { TriageClassification } from './smart-sort';
+import { DEFAULT_ATTENTION_REASON, type TriageClassification } from './smart-sort';
 
 export interface BrowserTriageProgress {
   phase: 'preparing' | 'ranking';
@@ -30,6 +30,6 @@ export function scoreE5Similarity(
   const baseScore = Number.isFinite(score) ? Math.max(35, Math.min(79, score)) : 48;
   return {
     disposition: 'uncertain', baseScore,
-    reason: baseScore >= 60 ? 'May need a response' : 'May need your attention',
+    reason: baseScore >= 60 ? 'May need a response' : DEFAULT_ATTENTION_REASON,
   };
 }
