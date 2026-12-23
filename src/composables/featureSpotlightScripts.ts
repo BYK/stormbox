@@ -44,7 +44,6 @@ export const SPOTLIGHT_TARGETS = {
   recipientsTo: `${COMPOSER} .row--to .recipient-input__field`,
   recipientsCcBcc: `${COMPOSER} .recipient-cc-toggles`,
   attachButton: `${COMPOSER} [aria-label="Attach files"]`,
-  imageTools: `${COMPOSER} [data-tour="image-tools"]`,
   scheduleMenu: `${COMPOSER} .compose-schedule-menu`,
   scheduleTrigger: `${COMPOSER} .compose-schedule-menu__trigger`,
   scheduleMenuList: `${COMPOSER} .compose-schedule-menu__menu`,
@@ -302,16 +301,16 @@ export function createSpotlightScripts(ctx: SpotlightScriptContext): SpotlightSc
           durationMs: 3400,
         }),
         composerStep({
-          caption: 'Copy an image and paste it into the message. It lands inline, ready to resize and align.',
+          caption: 'Copy an image and paste it into the message. It lands inline, ready to resize.',
           // Only a body the tour opened is written into; a borrowed draft
-          // keeps its content and the toolbar is ringed instead.
+          // keeps its content and the editor is ringed instead.
           prepare: async () => {
             if (!tourComposer?.openedByTour) return;
             if (!await pasteTourImage()) return;
             await waitForSelector(TOUR_EDITOR_TARGETS.image, DIALOG_OPEN_TIMEOUT_MS);
           },
           targets: [TOUR_EDITOR_TARGETS.image],
-          fallbackTargets: [SPOTLIGHT_TARGETS.imageTools],
+          fallbackTargets: [TOUR_EDITOR_TARGETS.editor],
           durationMs: 3400,
         }),
         composerStep({
@@ -327,7 +326,7 @@ export function createSpotlightScripts(ctx: SpotlightScriptContext): SpotlightSc
             await waitForSelector(TOUR_EDITOR_TARGETS.link, DIALOG_OPEN_TIMEOUT_MS);
           },
           targets: [TOUR_EDITOR_TARGETS.link],
-          fallbackTargets: [SPOTLIGHT_TARGETS.imageTools],
+          fallbackTargets: [TOUR_EDITOR_TARGETS.editor],
           durationMs: 4000,
         }),
       ],

@@ -25,6 +25,13 @@ export type Palette = (typeof PALETTE_VALUES)[number];
 export const SHORTCUT_SCHEME_VALUES = ['web', 'thunderbird'] as const;
 export type ShortcutScheme = (typeof SHORTCUT_SCHEME_VALUES)[number];
 
+/**
+ * 'markdown' = Markdown source with its formatting drawn in place;
+ * 'rich' = HTML editing with keyboard shortcuts.
+ */
+export const COMPOSE_EDITOR_VALUES = ['markdown', 'rich'] as const;
+export type ComposeEditor = (typeof COMPOSE_EDITOR_VALUES)[number];
+
 export interface Settings {
   /** Color scheme. 'system' follows the OS preference. */
   theme: Theme;
@@ -32,6 +39,8 @@ export interface Settings {
   palette: Palette;
   /** Which keyboard shortcut table the mail UI binds. */
   shortcutScheme: ShortcutScheme;
+  /** Which editor writes message bodies. */
+  composeEditor: ComposeEditor;
   /** Client-selected JMAP Identity id used as the default From address. */
   primaryIdentityRemoteId: string | null;
   /** IANA time zone used to interpret scheduled-send wall times. */
@@ -54,6 +63,7 @@ export const SETTING_DEFAULTS: Readonly<Settings> = {
   theme: 'system',
   palette: 'classic',
   shortcutScheme: 'web',
+  composeEditor: 'markdown',
   primaryIdentityRemoteId: null,
   timeZone: detectTimeZone(),
   messageTags: [...DEFAULT_MESSAGE_TAGS],
@@ -67,6 +77,8 @@ const SETTING_VALIDATORS: {
   palette: (value): value is Palette => (PALETTE_VALUES as readonly unknown[]).includes(value),
   shortcutScheme: (value): value is ShortcutScheme =>
     (SHORTCUT_SCHEME_VALUES as readonly unknown[]).includes(value),
+  composeEditor: (value): value is ComposeEditor =>
+    (COMPOSE_EDITOR_VALUES as readonly unknown[]).includes(value),
   primaryIdentityRemoteId: (value): value is string | null =>
     value === null || (typeof value === 'string' && value.length > 0),
   timeZone: isUsableTimeZone,

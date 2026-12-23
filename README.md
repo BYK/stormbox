@@ -233,7 +233,8 @@ stormbox/
 - **Vite + TypeScript**: build and type-checking toolchain.
 - **JMAP**: mail protocol for the MVP.
 - **wa-sqlite**: browser-local SQLite storage.
-- **Squire**: rich-text compose editor.
+- **CodeMirror 6 + mdast/micromark**: Markdown compose editor.
+- **Squire**: rich-text editor for signatures and the rich text compose option.
 - **@tanstack/vue-virtual**: virtualized message lists.
 
 ## Attention prototype

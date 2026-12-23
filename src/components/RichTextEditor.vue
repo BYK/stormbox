@@ -35,9 +35,14 @@ import {
   sanitizeRichTextToDOMFragment,
 } from '../utils/rich-text';
 import {
-  isInlineRasterType,
-  MAX_INLINE_RASTER_BYTES,
-} from '../utils/raster-images';
+  decodeRaster,
+  INLINE_IMAGE_STYLE,
+  inlineRasterDataUrl,
+  readFileAsDataUrl,
+  transferFiles,
+  type PastedEditorFile,
+} from '../utils/editor-images';
+import { MAX_INLINE_RASTER_BYTES } from '../utils/raster-images';
 import { scriptedPasteDetail } from '../utils/scripted-paste';
 import AppButton from './AppButton.vue';
 import AppDropdown from './AppDropdown.vue';
@@ -52,11 +57,6 @@ interface EditorValidation {
   htmlBytes: number;
   textBytes: number;
   maxSerializedUtf8Bytes: number | null;
-}
-
-interface PastedEditorFile {
-  file: File;
-  kind: 'inline' | 'attachment';
 }
 
 const PICKABLE_IMAGE_TYPES = new Set([
@@ -77,6 +77,8 @@ const props = withDefaults(
     contentKey?: string | number;
     initialHtml?: string;
     maxSerializedUtf8Bytes?: number | null;
+    /** Show the formatting toolbar; keyboard shortcuts work without it. */
+    toolbar?: boolean;
   }>(),
   {
     accessibleLabel: 'Rich text editor',
@@ -86,6 +88,7 @@ const props = withDefaults(
     contentKey: 'default',
     initialHtml: '',
     maxSerializedUtf8Bytes: null,
+    toolbar: true,
   },
 );
 
@@ -785,36 +788,6 @@ function chooseImage(event: Event) {
   imageInputEl.value?.click();
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') resolve(reader.result);
-      else reject(new Error('Pasted file did not produce a data URL'));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Pasted file could not be read'));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function decodeRaster(file: File, dataUrl: string): Promise<boolean> {
-  if (typeof globalThis.createImageBitmap === 'function') {
-    try {
-      const bitmap = await globalThis.createImageBitmap(file);
-      bitmap.close();
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () => resolve(true);
-    image.onerror = () => resolve(false);
-    image.src = dataUrl;
-  });
-}
-
 async function insertPickedImage(event: Event): Promise<void> {
   const input = event.currentTarget as HTMLInputElement;
   const file = input.files?.[0] ?? null;
@@ -838,7 +811,7 @@ async function insertPickedImage(event: Event): Promise<void> {
     runEditorCommand((editor) => {
       editor.insertImage(dataUrl, {
         alt: file.name,
-        style: 'max-width:100%;height:auto;',
+        style: INLINE_IMAGE_STYLE,
       });
       editor.setTextAlignment('center');
     });
@@ -851,21 +824,13 @@ async function insertPickedImage(event: Event): Promise<void> {
 async function classifyAndInsertPastedFiles(files: readonly File[]): Promise<void> {
   const classified: PastedEditorFile[] = [];
   for (const file of files) {
-    let dataUrl: string | null = null;
-    if (isInlineRasterType(file.type) && file.size <= MAX_INLINE_RASTER_BYTES) {
-      try {
-        const read = await readFileAsDataUrl(file);
-        if (await decodeRaster(file, read)) dataUrl = read;
-      } catch {
-        dataUrl = null;
-      }
-    }
+    const dataUrl = await inlineRasterDataUrl(file);
     if (!dataUrl) {
       classified.push({ file, kind: 'attachment' });
       continue;
     }
     runEditorCommand((editor) => {
-      editor.insertImage(dataUrl, { style: 'max-width:100%;height:auto;' });
+      editor.insertImage(dataUrl, { style: INLINE_IMAGE_STYLE });
       editor.setTextAlignment('center');
     });
     classified.push({ file, kind: 'inline' });
@@ -875,15 +840,7 @@ async function classifyAndInsertPastedFiles(files: readonly File[]): Promise<voi
 
 function handleNativePaste(event: ClipboardEvent): void {
   const clipboard = event.clipboardData;
-  const itemFiles = clipboard?.items
-    ? Array.from(clipboard.items)
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null)
-    : [];
-  const files = itemFiles.length > 0
-    ? itemFiles
-    : Array.from(clipboard?.files ?? []);
+  const files = transferFiles(clipboard);
   if (files.length === 0) return;
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -1259,6 +1216,7 @@ defineExpose({
       @change="insertPickedImage"
     >
     <div
+      v-if="toolbar"
       ref="toolbarEl"
       class="compose-toolbar"
       role="toolbar"
@@ -1400,7 +1358,6 @@ defineExpose({
         v-if="isToolbarGroupVisible('insert')"
         class="toolbar-group"
         data-toolbar-group="insert"
-        data-tour="image-tools"
       >
         <button
           v-if="allowFiles"

@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import {
+  computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch,
+  type Component,
+} from 'vue';
 import {
   Check,
   ChevronDown,
@@ -28,6 +31,7 @@ import { COMPOSE_STATE } from '../constants/states';
 import type { IdentityRow } from '../types/db';
 import { sanitizeAttachmentFilename } from '../utils/attachment-presentation';
 import { closeContainingDropdown } from '../utils/dropdown';
+import type { PastedEditorFile } from '../utils/editor-images';
 import { isComposingKeyEvent, matchesShortcut } from '../utils/keyboard';
 import { senderAvatarStyle, senderInitials } from '../utils/sender-avatar';
 import { formatBytes } from '../utils/format-bytes';
@@ -43,6 +47,7 @@ import {
   IDENTITY_SIGNATURE_ORIGIN,
   type TrackedOriginState,
 } from '../utils/compose-provenance';
+import type { TextPart } from '../utils/markdown/text-parts';
 import AppButton from './AppButton.vue';
 import AppDropdown from './AppDropdown.vue';
 import AppIconButton from './AppIconButton.vue';
@@ -50,6 +55,15 @@ import MaximizeButton from './MaximizeButton.vue';
 import RecipientInput from './RecipientInput.vue';
 import RichTextEditor from './RichTextEditor.vue';
 import ScheduleSendDialog from './ScheduleSendDialog.vue';
+
+// Its own chunk: the Markdown parser and editor load once a message is
+// composed. Rich text editing covers a chunk that cannot load.
+const MarkdownEditor = defineAsyncComponent<Component>(
+  () => import('./MarkdownEditor.vue').catch((error) => {
+    console.warn('[compose] Markdown editor failed to load', error);
+    return RichTextEditor;
+  }),
+);
 
 const props = defineProps<{
   sessionId?: string;
@@ -180,18 +194,27 @@ const scheduleAvailabilityMessage = computed(() => {
   }
   return `Scheduled sending uses ${selectedTimeZone.value}.`;
 });
-const richTextEditorEl = ref<{
+const bodyEditor = computed(() =>
+  settingsStore.get('composeEditor') === 'markdown' ? MarkdownEditor : RichTextEditor);
+const bodyEditorEl = ref<{
   focus: () => void;
-  setContent: (
-    content: string,
-    options?: { preserveFocus?: boolean },
-  ) => { html: string; text: string };
-  updateTrackedContent: (
-    originId: string,
-    content: string,
-    options?: { preserveFocus?: boolean },
-  ) => { html: string; text: string };
+  updateTrackedContent: (originId: string, content: string) => unknown;
 } | null>(null);
+let bodyFocusPending = false;
+
+watch(bodyEditorEl, (editor) => {
+  if (!editor?.focus || !bodyFocusPending) return;
+  bodyFocusPending = false;
+  // The user may have moved on to another field while the editor loaded.
+  const focused = document.activeElement;
+  const inAnotherField = focused !== dialogEl.value && dialogEl.value?.contains(focused);
+  if (isExpanded.value && !inAnotherField) editor.focus();
+}, { flush: 'post' });
+
+function focusBody(): void {
+  if (bodyEditorEl.value?.focus) bodyEditorEl.value.focus();
+  else bodyFocusPending = true;
+}
 
 function saveClosePrompt(): void {
   const current = session.value;
@@ -199,7 +222,7 @@ function saveClosePrompt(): void {
   void composeStore.saveAndClose(current.id);
 }
 
-function updateDraftBody(content: { html: string; text: string }) {
+function updateDraftBody(content: { html: string; text: string; textParts?: TextPart[] }) {
   const currentSession = session.value;
   if (!currentSession) return;
   composeStore.setBodyContent(content, currentSession.id, { touch: false });
@@ -208,11 +231,6 @@ function updateDraftBody(content: { html: string; text: string }) {
 
 function updateTrackedOrigins(states: TrackedOriginState[]) {
   composeStore.updateTrackedOrigins(states, session.value?.id ?? null);
-}
-
-interface PastedEditorFile {
-  file: File;
-  kind: 'inline' | 'attachment';
 }
 
 function openAttachmentPicker(): void {
@@ -371,7 +389,7 @@ function focusFreshDraft() {
   if (draft.value.to.length === 0) {
     document.getElementById(fieldId('to'))?.focus();
   } else {
-    richTextEditorEl.value?.focus();
+    focusBody();
   }
   if (inlineTarget.value) {
     dialogEl.value?.scrollIntoView({ block: 'nearest' });
@@ -431,10 +449,9 @@ watch(
     void nextTick().then(() => {
       const current = session.value;
       if (!current || current.id !== nextId || current.bodyVersion !== nextVersion) return;
-      richTextEditorEl.value?.updateTrackedContent(
+      bodyEditorEl.value?.updateTrackedContent?.(
         IDENTITY_SIGNATURE_ORIGIN,
         current.editorHtmlBody,
-        { preserveFocus: true },
       );
     });
   },
@@ -818,8 +835,10 @@ function identityInitials(id: Pick<IdentityRow, 'name' | 'email'>): string {
         />
       </div>
 
-      <RichTextEditor
-        ref="richTextEditorEl"
+      <component
+        :is="bodyEditor"
+        ref="bodyEditorEl"
+        :toolbar="false"
         :allow-files="!session.imapAccount"
         :content-key="session.id"
         :initial-html="session.editorHtmlBody"
@@ -1144,8 +1163,8 @@ function identityInitials(id: Pick<IdentityRow, 'name' | 'email'>): string {
   box-shadow: none;
 }
 .compose-dialog--inline :deep(.rich-text-editor) { min-height: 112px; max-height: 15rem; }
-.compose-dialog--inline :deep(.compose-toolbar) { display: none; }
-.compose-dialog--inline :deep([data-stormbox-quoted-content]) { display: none !important; }
+.compose-dialog--inline :deep([data-stormbox-quoted-content]),
+.compose-dialog--inline :deep(.md-embed--quote) { display: none !important; }
 .compose-dialog__card header {
   display: flex;
   justify-content: space-between;
