@@ -220,7 +220,7 @@ function retryLabel(row: MessageAttachmentRow): string {
             {{ row.error }}
           </span>
           <span
-            v-else-if="row.rasterUnavailable"
+            v-else-if="row.previewUnavailable"
             class="message-attachment-row__status"
           >
             Preview unavailable
@@ -251,7 +251,7 @@ function retryLabel(row: MessageAttachmentRow): string {
             Open PDF
           </a>
           <AppIconButton
-            v-else-if="row.previewKind !== 'download-only' && !row.rasterUnavailable"
+            v-else-if="row.previewKind !== 'download-only' && !row.previewUnavailable"
             class="message-attachment-row__preview-action"
             :disabled="row.pending !== null"
             :title="previewLabel(row)"

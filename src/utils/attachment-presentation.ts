@@ -3,6 +3,7 @@ import {
   isInlineRasterType,
   MAX_INLINE_RASTER_BYTES,
 } from './raster-images';
+import { isTlsReportPart } from './tls-report';
 
 export const MAX_RASTER_PREVIEW_BYTES = MAX_INLINE_RASTER_BYTES;
 export const MAX_TEXT_PREVIEW_BYTES = 256 * 1024;
@@ -12,6 +13,7 @@ export type AttachmentPreviewKind =
   | 'raster-auto'
   | 'text-on-demand'
   | 'pdf-browser'
+  | 'tls-report-auto'
   | 'download-only';
 
 type RasterImageType = 'png' | 'jpeg' | 'gif' | 'webp' | 'bmp' | 'avif' | 'ico';
@@ -54,6 +56,7 @@ export function attachmentPreviewKind(
   if (String(part.mime_type ?? '').trim().toLowerCase() === 'application/pdf') {
     return 'pdf-browser';
   }
+  if (isTlsReportPart(part)) return 'tls-report-auto';
   return 'download-only';
 }
 
