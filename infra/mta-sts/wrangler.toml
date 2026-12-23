@@ -1,0 +1,11 @@
+# Serves the MTA-STS policy for byk.im (RFC 8461 §3.3).
+name = "byk-mta-sts"
+main = "src/index.js"
+compatibility_date = "2026-11-20"
+workers_dev = false
+preview_urls = false
+
+# The account is supplied through CLOUDFLARE_ACCOUNT_ID.
+routes = [
+  { pattern = "mta-sts.byk.im", custom_domain = true },
+]
