@@ -312,8 +312,8 @@ export function describeTlsPolicy(policy: TlsReportPolicy): { label: string; not
   if (policy.type === 'no-policy-found') {
     return {
       label: 'No encryption policy found',
-      note: 'Senders are not told to require encryption for this domain. '
-        + 'An MTA-STS policy or DANE records would do that.',
+      note: 'This sender found no MTA-STS policy or DANE records for the domain, '
+        + 'so nothing required it to use encryption.',
     };
   }
   return { label: policy.type || 'Unknown policy', note: '' };
