@@ -28,8 +28,9 @@ function attachmentRow(index = 1): MessageAttachmentRow {
     failedAction: null,
     previewUrl: null,
     textPreview: null,
+    tlsReport: null,
     showPreview: false,
-    rasterUnavailable: false,
+    previewUnavailable: false,
     autoPreviewAttempted: false,
   }) as MessageAttachmentRow;
 }
@@ -157,7 +158,7 @@ describe('MessageAttachmentBar', () => {
     unsupported.previewKind = 'download-only';
     const unavailable = attachmentRow(3);
     unavailable.previewKind = 'raster-auto';
-    unavailable.rasterUnavailable = true;
+    unavailable.previewUnavailable = true;
     const wrapper = mount(MessageAttachmentBar, { props: { rows: [row, unsupported, unavailable] } });
     mounted.push(wrapper);
     const preview = wrapper.get('button[aria-label="Show preview of notes.txt"]');
