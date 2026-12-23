@@ -60,5 +60,8 @@ tests/browserstack/browserstackSetupConfig.json
 # Cloudflare Workers (infra/jmap-bridge) local state
 .wrangler/
 
+# Per-deployment Worker configuration
+infra/*/wrangler.local.*
+
 # Don't track client-specific rule files.
 .cursor/

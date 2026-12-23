@@ -141,7 +141,9 @@ VITE_SENDER_AVATAR_PROXY_URL=https://your-avatar-proxy.com
 ```
 
 Set `VITE_APP_PASSWORD_ONLY=1` when the deployment origin uses app passwords.
-See the [BYK Cloudflare deployment](docs/byk-cloudflare-deployment.md) for an example.
+Add `VITE_BROWSER_SESSION=1` to keep that sign-in in an HttpOnly cookie. It
+requires a JMAP bridge configured for the app's origin. See
+[Self-hosted bridge](infra/jmap-bridge/README.md#self-hosted-bridge).
 
 ## Common Commands
 
