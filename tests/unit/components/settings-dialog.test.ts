@@ -158,14 +158,16 @@ describe('settings gear and dialog', () => {
     expect(document.activeElement).toBe(panel);
   });
 
-  it('non-staff see exactly the shortcut picker, the follow-system switch and the Welcome button', async () => {
+  it('non-staff see exactly the shortcut picker, the Markdown and follow-system switches and the Welcome button', async () => {
     const wrapper = mountApp();
     await flushPromises();
     const panel = await openSettings(wrapper);
 
     const titles = Array.from(panel.querySelectorAll('.settings-dialog__row-title'))
       .map((el) => el.textContent);
-    expect(titles).toEqual(['Keyboard shortcuts', 'Follow system theme', 'Welcome & shortcuts']);
+    expect(titles).toEqual([
+      'Keyboard shortcuts', 'Write in Markdown', 'Follow system theme', 'Welcome & shortcuts',
+    ]);
     expect(panel.querySelector('[role="radiogroup"]')).not.toBeNull();
     expect(panel.querySelector('[data-system-theme-toggle]')).not.toBeNull();
     expect(panel.querySelector('[data-show-welcome]')!.textContent!.trim()).toBe('Show welcome');
@@ -176,6 +178,18 @@ describe('settings gear and dialog', () => {
     expect(panel.querySelector('[data-palette-toggle]')).toBeNull();
     expect(panel.querySelector('[data-refresh-beacons]')).toBeNull();
     expect(panel.querySelector('[data-feature-code]')).toBeNull();
+  });
+
+  it('switches the composer between Markdown and rich text', async () => {
+    const wrapper = mountApp();
+    await flushPromises();
+    const panel = await openSettings(wrapper);
+    const toggle = panel.querySelector<HTMLButtonElement>('[data-markdown-composer-toggle]')!;
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    toggle.click();
+    await flushPromises();
+    expect(useSettingsStore().get('composeEditor')).toBe('rich');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
   });
 
   it('staff get a feature-code box; a wrong code is rejected and enables nothing, Enter submits', async () => {

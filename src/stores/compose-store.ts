@@ -70,6 +70,7 @@ import {
 } from '../utils/schedule-time';
 import { editSafeDraftHtml } from '../utils/compose-html';
 import { textSignatureToHtml } from '../utils/identity-fields';
+import { joinTextParts, type TextPart } from '../utils/markdown/text-parts';
 import { sanitizeRichTextContent, sanitizeRichTextHtml } from '../utils/rich-text';
 import {
   IDENTITY_SIGNATURE_ORIGIN,
@@ -1243,7 +1244,7 @@ export const useComposeStore = defineStore('compose', () => {
   }
 
   function setBodyContent(
-    content: { html: string; text: string },
+    content: { html: string; text: string; textParts?: readonly TextPart[] },
     sessionId: string | null = activeSessionId.value,
     { touch = true }: { touch?: boolean } = {},
   ): void {
@@ -1256,12 +1257,16 @@ export const useComposeStore = defineStore('compose', () => {
     }
     session.editorHtmlBody = content.html;
     session.draft.htmlBody = stripInternalProvenanceHtml(content.html);
-    session.draft.textBody = signature && !signature.touched
-      ? trackedHtmlPlainText(
-          content.html,
-          new Map([[signature.id, signature.text]]),
-        )
-      : content.text;
+    const originText = new Map(signature && !signature.touched
+      ? [[signature.id, signature.text]]
+      : []);
+    if (content.textParts) {
+      session.draft.textBody = joinTextParts(content.textParts, originText);
+    } else {
+      session.draft.textBody = originText.size > 0
+        ? trackedHtmlPlainText(content.html, originText)
+        : content.text;
+    }
     if (touch) touchSession(session.id);
   }
 

@@ -29,6 +29,7 @@ import { COMPOSE_PRESENTATION, useComposeStore } from '../../../src/stores/compo
 import { useContactsStore } from '../../../src/stores/contacts-store';
 import { useMailStore } from '../../../src/stores/mail-store';
 import { useSettingsStore } from '../../../src/stores/settings-store';
+import { dispatchScriptedPaste } from '../../../src/utils/scripted-paste';
 
 const mountedWrappers: Array<{ unmount: () => void }> = [];
 
@@ -104,6 +105,7 @@ async function mountSchedulableCompose({
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  useSettingsStore().settings = { composeEditor: 'rich' };
   __resetRepositoryForTests();
 });
 
@@ -295,6 +297,47 @@ describe('ComposeDialog rich text integration', () => {
     expect(minimizedEditor.innerHTML).toBe(minimizedHtml);
     expect(dialogFor('Expanded').get('.editor').element).toBe(expandedEditor);
     expect(expandedEditor.innerHTML).toContain('Second signature');
+  });
+});
+
+describe('ComposeDialog Markdown editor', () => {
+  it('writes in Markdown by default, with no toolbar, and focuses the body once it loads', async () => {
+    useSettingsStore().settings = {};
+    const { wrapper, composeStore } = await mountOpenCompose();
+    composeStore.draft.to = [{ email: 'ann@example.com' }] as any;
+    const editor = await vi.waitFor(() => wrapper.get('.markdown-editor .editor'));
+    expect(editor.attributes('aria-label')).toBe('Message body');
+    expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
+  });
+
+  it('stores rendered HTML, and Markdown source with the text signature', async () => {
+    useSettingsStore().settings = {};
+    const composeStore = useComposeStore();
+    composeStore.identities = [{
+      id: 1,
+      remote_id: 'first',
+      name: 'First',
+      email: 'first@example.com',
+      html_signature: '<p>HTML signature</p>',
+      text_signature: 'Text signature',
+    } as any];
+    composeStore.open({ fromIdx: 0 });
+    const wrapper = mount(ComposeDialog, { attachTo: document.body });
+    mountedWrappers.push(wrapper);
+    const editor = await vi.waitFor(() => wrapper.get('.markdown-editor .editor'));
+    dispatchScriptedPaste(editor.element, { text: '**Hi**' });
+    await nextTick();
+    expect(composeStore.draft.htmlBody).toBe('<p><strong>Hi</strong></p><p>HTML signature</p>');
+    expect(composeStore.draft.textBody).toBe('**Hi**\n\nText signature');
+  });
+
+  it('carries the body across a change of editor', async () => {
+    const { wrapper, composeStore } = await mountOpenCompose('<p>Hello <b>there</b></p>');
+    expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
+    useSettingsStore().settings = { composeEditor: 'markdown' };
+    const editor = await vi.waitFor(() => wrapper.get('.markdown-editor .editor'));
+    expect(editor.text()).toBe('Hello there');
+    expect(composeStore.draft.htmlBody).toBe('<p>Hello <b>there</b></p>');
   });
 });
 
