@@ -393,10 +393,8 @@ test.describe('Compose draft lifecycle', () => {
       const firstBlob = firstParts?.attachments?.[0]?.blobId;
       expect(firstBlob).toBeTruthy();
 
-      await page.locator('.compose-dialog--expanded .editor').evaluate((editor) => {
-        editor.append(document.createTextNode('Second revision'));
-        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
-      });
+      await page.locator('.compose-dialog--expanded .editor').click();
+      await page.keyboard.type('Second revision');
       let second;
       await expect.poll(async () => {
         const matches = await emailsByExactSubject(jmap, drafts.id, subject);

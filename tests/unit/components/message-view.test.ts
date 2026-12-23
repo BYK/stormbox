@@ -84,6 +84,7 @@ afterEach(() => {
 describe('MessageView with a sparse messages array', () => {
   it('opens a threaded inline reply and keeps the editor and audience when opening the full composer', async () => {
     useAuthStore().accountId = 1;
+    useSettingsStore().settings = { composeEditor: 'rich' };
     __setRepositoryForTests(makeRepo({
       listIdentities: async () => [{ id: 1, email: 'me@example.org' }],
       ensureIdentities: async () => {},

@@ -64,6 +64,9 @@ event handlers, `javascript:` URLs, frame-busting top-navigation).
 `editSafeDraftHtml` before editing, and identity signatures use the
 same bounded rich-text sanitizer. Reply/forward previews are built
 in `src/utils/compose-quote.ts` and seeded through the editor API.
+`MarkdownEditor.vue` sanitizes a draft with the same rich-text sanitizer
+before importing it, and again when it shows embedded HTML such as a
+signature or quoted message. Raw HTML typed as Markdown is escaped.
 Compose HTML does not use the received-message iframe because it
 must remain interactive, but it is sanitized at every external
 ingress.

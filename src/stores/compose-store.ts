@@ -70,6 +70,7 @@ import {
 } from '../utils/schedule-time';
 import { editSafeDraftHtml } from '../utils/compose-html';
 import { textSignatureToHtml } from '../utils/identity-fields';
+import { joinTextParts, withOriginPart, type TextPart } from '../utils/markdown/text-parts';
 import { sanitizeRichTextContent, sanitizeRichTextHtml } from '../utils/rich-text';
 import {
   IDENTITY_SIGNATURE_ORIGIN,
@@ -291,6 +292,8 @@ export interface ComposeSession {
   automaticBccOrigins: AutomaticBccOrigin[];
   automaticSignatureOrigin: AutomaticSignatureOrigin | null;
   editorHtmlBody: string;
+  /** The blocks of `draft.textBody` when the Markdown editor wrote it. */
+  bodyTextParts: readonly TextPart[] | null;
   bodyVersion: number;
   recipientVersion: number;
 }
@@ -1076,6 +1079,19 @@ export const useComposeStore = defineStore('compose', () => {
     nextHtml: string,
   ): string {
     const nextText = nextSignature?.text ?? '';
+    const { bodyTextParts } = session;
+    if (bodyTextParts) {
+      const originText = new Map(currentOrigin ? [[currentOrigin.id, currentOrigin.text]] : []);
+      if (joinTextParts(bodyTextParts, originText) === session.draft.textBody) {
+        session.bodyTextParts = withOriginPart(
+          bodyTextParts,
+          IDENTITY_SIGNATURE_ORIGIN,
+          nextSignature ? nextText : null,
+        );
+        return joinTextParts(session.bodyTextParts);
+      }
+      session.bodyTextParts = null;
+    }
     if (!currentOrigin) {
       return nextSignature
         ? initialTextWithSignature(session.draft.textBody, nextSignature, session.openOrigin)
@@ -1243,7 +1259,7 @@ export const useComposeStore = defineStore('compose', () => {
   }
 
   function setBodyContent(
-    content: { html: string; text: string },
+    content: { html: string; text: string; textParts?: readonly TextPart[] },
     sessionId: string | null = activeSessionId.value,
     { touch = true }: { touch?: boolean } = {},
   ): void {
@@ -1255,13 +1271,18 @@ export const useComposeStore = defineStore('compose', () => {
       if (state.touched || !state.present) signature.touched = true;
     }
     session.editorHtmlBody = content.html;
+    session.bodyTextParts = content.textParts ?? null;
     session.draft.htmlBody = stripInternalProvenanceHtml(content.html);
-    session.draft.textBody = signature && !signature.touched
-      ? trackedHtmlPlainText(
-          content.html,
-          new Map([[signature.id, signature.text]]),
-        )
-      : content.text;
+    const originText = new Map(signature && !signature.touched
+      ? [[signature.id, signature.text]]
+      : []);
+    if (content.textParts) {
+      session.draft.textBody = joinTextParts(content.textParts, originText);
+    } else {
+      session.draft.textBody = originText.size > 0
+        ? trackedHtmlPlainText(content.html, originText)
+        : content.text;
+    }
     if (touch) touchSession(session.id);
   }
 
@@ -1575,6 +1596,7 @@ export const useComposeStore = defineStore('compose', () => {
       automaticBccOrigins: [],
       automaticSignatureOrigin: null,
       editorHtmlBody: initialEditorHtml,
+      bodyTextParts: null,
       bodyVersion: 0,
       recipientVersion: 0,
     });
