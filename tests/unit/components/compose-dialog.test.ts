@@ -331,6 +331,55 @@ describe('ComposeDialog Markdown editor', () => {
     expect(composeStore.draft.textBody).toBe('**Hi**\n\nText signature');
   });
 
+  it('replaces only the signature text when From changes', async () => {
+    useSettingsStore().settings = {};
+    const composeStore = useComposeStore();
+    const identity = (id: number, text: string, html = `<p>${text}</p>`) => ({
+      id, remote_id: `r${id}`, name: text, email: `${id}@example.com`, html_signature: html, text_signature: text,
+    } as any);
+    composeStore.identities = [
+      identity(1, 'Ben'), identity(2, 'Work Sig'), identity(3, '', '<p>HTML only</p>'), identity(4, '', ''),
+    ];
+    composeStore.open({ fromIdx: 0 });
+    const wrapper = mount(ComposeDialog, { attachTo: document.body });
+    mountedWrappers.push(wrapper);
+    const editor = await vi.waitFor(() => wrapper.get('.markdown-editor .editor'));
+    const body = 'Thanks Benjamin, **ok**\n\n- [l](https://e.co)';
+    dispatchScriptedPaste(editor.element, { text: body });
+    await nextTick();
+    expect(composeStore.draft.textBody).toBe(`${body}\n\nBen`);
+    for (const [index, text, html] of [
+      [1, '\n\nWork Sig', 'Work Sig'], [2, '', 'HTML only'], [3, '', ''], [0, '\n\nBen', '<p>Ben</p>'],
+    ] as const) {
+      composeStore.selectFromIndex(index);
+      await nextTick();
+      expect(composeStore.draft.textBody).toBe(`${body}${text}`);
+      expect(composeStore.draft.htmlBody).toContain(html);
+    }
+  });
+
+  it('falls back to rich text when the Markdown editor cannot load', async () => {
+    vi.resetModules();
+    vi.doMock('../../../src/components/MarkdownEditor.vue', () => { throw new Error('offline'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const pinia = await import('pinia');
+      pinia.setActivePinia(pinia.createPinia());
+      const { useComposeStore: freshStore } = await import('../../../src/stores/compose-store');
+      const { default: FreshDialog } = await import('../../../src/components/ComposeDialog.vue');
+      freshStore().open({ htmlBody: '<p>Hello</p>' });
+      const wrapper = mount(FreshDialog, { attachTo: document.body });
+      mountedWrappers.push(wrapper);
+      const editor = await vi.waitFor(() => wrapper.get('.rich-text-editor .editor'));
+      expect(editor.text()).toContain('Hello');
+      expect(wrapper.find('.markdown-editor').exists()).toBe(false);
+    } finally {
+      warn.mockRestore();
+      vi.doUnmock('../../../src/components/MarkdownEditor.vue');
+      vi.resetModules();
+    }
+  });
+
   it('carries the body across a change of editor', async () => {
     const { wrapper, composeStore } = await mountOpenCompose('<p>Hello <b>there</b></p>');
     expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);

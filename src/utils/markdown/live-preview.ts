@@ -115,7 +115,7 @@ class TableWidget extends WidgetType {
     const content = document.createElement('div');
     content.inert = true;
     content.append(sanitizeRichTextToDOMFragment(
-      this.registry.replaceTokens(renderMarkdown(this.source), embedHtml),
+      this.registry.replaceTokens(renderMarkdown(this.source, { isPreview: true }), embedHtml),
     ));
     element.append(content);
     element.addEventListener('mousedown', (event) => {

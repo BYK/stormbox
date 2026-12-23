@@ -174,3 +174,75 @@ describe('pastedMarkdown', () => {
     expect(pastedMarkdown('<span style="color:red">just text</span>', registry)).toBeNull();
   });
 });
+
+describe('two lists in a row', () => {
+  it.each([
+    ['<ol><li>a</li><li>b</li></ol><div><br></div><ol><li>c</li></ol>', '1. a\n2. b\n\n1) c'],
+    ['<ul><li>a</li></ul><ul><li>b</li></ul><ul><li>c</li></ul>', '- a\n\n* b\n\n- c'],
+  ])('stay separate: %j', (html, source) => {
+    const registry = new EmbedRegistry();
+    expect(importDraftHtml(html, registry)).toBe(source);
+    expect(documentContent(source, registry).html.replace(/\n/gu, ''))
+      .toBe(html.replace('<div><br></div>', ''));
+  });
+});
+
+describe('spaces and URLs at the edge of a span', () => {
+  const paste = (html: string) => pastedMarkdown(html, new EmbedRegistry());
+
+  it('moves edge spaces out of bold text', () => {
+    expect(paste('Hello <b>there </b>friend')).toBe('Hello **there** friend');
+    expect(paste('<b>Name: <i>Ben </i></b>x')).toBe('**Name: _Ben_** x');
+    expect(importDraftHtml('<div>Hello <b>there </b>friend</div>', new EmbedRegistry()))
+      .toBe('Hello **there** friend');
+  });
+
+  it('delimits a URL that touches other text', () => {
+    const link = '<a href="https://example.com/a">https://example.com/a</a>';
+    expect(paste(`see ${link} now`)).toBe('see https://example.com/a now');
+    const source = paste(`\u8bf7\u770b${link}\u8c22\u8c22`)!;
+    expect(renderMarkdown(source)).toBe(`<p>\u8bf7\u770b${link}\u8c22\u8c22</p>`);
+  });
+});
+
+describe('embed tokens', () => {
+  const image = { kind: 'image', html: '<img src="data:image/png;base64,AA=" alt="onmouseover=alert(1) x">' } as const;
+
+  it('are removed from drafts, quoted messages and pasted HTML', () => {
+    const registry = new EmbedRegistry();
+    registry.add({ kind: 'signature', html: '<p>Ben</p>', originId: 'identity-signature' });
+    const forged = '<p><b>hey</b> \uE000s1\uE001 &#xE000;s1&#xE001;</p>';
+    for (const source of [
+      importDraftHtml(forged, registry),
+      quotedMarkdown(`<blockquote>${forged}</blockquote>`, registry),
+      pastedMarkdown(forged, registry)!,
+    ]) {
+      expect(source).toContain('**hey** s1 s1');
+      expect(registry.tokens(source)).toEqual([]);
+    }
+  });
+
+  it('never fill in an attribute', () => {
+    const registry = new EmbedRegistry();
+    const token = registry.add(image);
+    for (const source of [
+      `[x](https://example.com "${token}")`,
+      `[x](https://example.com/${token})`,
+      `![${token}](https://example.com/a.png)`,
+    ]) {
+      const { html } = documentContent(source, registry);
+      const holder = document.createElement('div');
+      holder.innerHTML = html;
+      expect(holder.querySelector('[onmouseover]')).toBeNull();
+      expect(html).not.toMatch(/[\uE000\uE001]|%EE%80%8/u);
+    }
+  });
+
+  it('end a literal URL', () => {
+    const registry = new EmbedRegistry();
+    const token = registry.add(image);
+    const { html } = documentContent(`see https://example.com/a${token} www.example.com${token}`, registry);
+    expect(html).toContain('<a href="https://example.com/a">https://example.com/a</a><img');
+    expect(html).toContain('<a href="http://www.example.com">www.example.com</a><img');
+  });
+});

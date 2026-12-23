@@ -137,6 +137,48 @@ describe('MarkdownEditor', () => {
     expect(view.state.doc.toString()).toBe('see docs');
   });
 
+  it('does not undo a change of sender', () => {
+    const { wrapper, type, press, source } = mountEditor(`<div><br></div>${SIGNATURE}`);
+    type('Hi');
+    wrapper.vm.updateTrackedContent('identity-signature', `<p>Hi</p>${SIGNATURE.replace('Ben', 'Work')}`);
+    press('z', { ctrlKey: true });
+    expect(source()).toBe('\n{s}\n');
+    expect(wrapper.vm.getContent().html).toContain('Work');
+  });
+
+  it('restores embeds from its own clipboard text, with Windows line endings too', async () => {
+    const { editor, view, source, focus } = mountEditor(`<div><br></div>${SIGNATURE}${QUOTE}`);
+    const clipboard = new Map<string, string>();
+    const clipboardEvent = (type: string) => Object.assign(
+      new Event(type, { bubbles: true, cancelable: true }),
+      {
+        clipboardData: {
+          clearData: () => clipboard.clear(),
+          files: [],
+          getData: (format: string) => clipboard.get(format) ?? '',
+          items: [],
+          setData: (format: string, value: string) => clipboard.set(format, value),
+        },
+      },
+    );
+    const before = source();
+    await focus();
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+    editor.dispatchEvent(clipboardEvent('cut'));
+    expect(source()).toBe('');
+    expect(clipboard.get('text/plain')).toContain('Ben\n\nFrom: Ann');
+    clipboard.set('text/plain', clipboard.get('text/plain')!.replace(/\n/gu, '\r\n'));
+    editor.dispatchEvent(clipboardEvent('paste'));
+    expect(source()).toBe(before);
+  });
+
+  it('does not load remote images in a table preview', () => {
+    const { editor, set } = mountEditor();
+    set('| a |\n| - |\n| ![x](https://t.example/p.gif) |\n\nmore');
+    expect(editor.querySelector('.md-table')!.textContent).toContain('![x](https://t.example/p.gif)');
+    expect(editor.querySelector('img')).toBeNull();
+  });
+
   it('sends files it cannot inline to the attachments', async () => {
     const { wrapper, editor } = mountEditor();
     const file = new File(['a,b'], 'data.csv', { type: 'text/csv' });
@@ -158,13 +200,36 @@ describe('MarkdownEditor keys', () => {
     ['moves out of an item that was just nested', '- a\n- ', ['Tab', enter], '- a\n- '],
     ['leaves list-like text in code alone', '```\n- a', [enter], '```\n- a\n'],
     ['nests an item under the one above', '- a\n- b', ['Tab'], '- a\n  - b'],
-    ['nests under an ordered item', '1. a\n2. b', ['Tab'], '1. a\n   2. b'],
+    ['starts a new count when it nests', '1. a\n2. b', ['Tab'], '1. a\n   1. b'],
+    ['joins the nested list above', '1. a\n   1. b\n2. c', ['Tab'], '1. a\n   1. b\n   2. c'],
+    ['joins the outer count again', '1. a\n   1. b\n   2. c', ['Shift+Tab'], '1. a\n   1. b\n2. c'],
+    ['nests one level at a time', '- a\n  - b\n- c', ['Tab'], '- a\n  - b\n  - c'],
+    ['nests past a wrapped item', '- a\n  more\n- c', ['Tab'], '- a\n  more\n  - c'],
     ['removes a marker with Backspace', '- a\n- ', ['Backspace'], '- a\n'],
   ])('%s', (_name, before, keys, after) => {
     const { set, press, source } = mountEditor();
     set(before);
-    for (const key of keys) expect(press(key)).toBe(true);
+    for (const key of keys) {
+      const [name, shiftKey] = [key.replace('Shift+', ''), key.startsWith('Shift+')];
+      expect(press(name, { shiftKey })).toBe(true);
+    }
     expect(source()).toBe(after);
+  });
+
+  it('sends an item typed after Tab as a nested list', () => {
+    const { set, press, type, lastUpdate } = mountEditor();
+    set('1. a');
+    press('Enter');
+    press('Tab');
+    type('b');
+    expect(lastUpdate()!.html.replace(/\n/gu, '')).toBe('<ol><li>a<ol><li>b</li></ol></li></ol>');
+  });
+
+  it('nests every selected item under the one above them', () => {
+    const { set, press, source } = mountEditor();
+    set('1. a\n2. b\n3. c', 5, 14);
+    press('Tab');
+    expect(source()).toBe('1. a\n   1. b\n   2. c');
   });
 
   it('leaves Tab to move focus outside a list', () => {

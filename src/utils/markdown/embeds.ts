@@ -15,7 +15,7 @@ export interface Embed {
 }
 
 /** Private-use delimiters; they carry no Markdown meaning. */
-const TOKEN_OPEN = '\uE000';
+export const TOKEN_OPEN = '\uE000';
 const TOKEN_CLOSE = '\uE001';
 const TOKEN_PATTERN = /\uE000([a-z]\d+)\uE001/gu;
 
@@ -69,6 +69,16 @@ export class EmbedRegistry {
       return embed ? replacement(embed) : token;
     });
   }
+}
+
+/** Sanitized HTML from a draft, message or clipboard, without any token delimiters it carries. */
+export function foreignFragment(html: string): DocumentFragment {
+  const fragment = sanitizeRichTextToDOMFragment(html);
+  const holder = document.createElement('template');
+  holder.content.append(fragment);
+  const clean = EmbedRegistry.stripTokens(holder.innerHTML);
+  if (clean === holder.innerHTML) return holder.content;
+  return sanitizeRichTextToDOMFragment(clean);
 }
 
 export function isBlockEmbed(embed: Embed): boolean {

@@ -1,4 +1,4 @@
-import type { Element, Root as HastRoot } from 'hast';
+import type { Element, ElementContent, Root as HastRoot } from 'hast';
 import { toHtml } from 'hast-util-to-html';
 import { newlineToBreak } from 'mdast-util-newline-to-break';
 import { toHast } from 'mdast-util-to-hast';
@@ -24,6 +24,9 @@ export const TABLE_ATTRIBUTES = { border: '1', cellpadding: '6', cellspacing: '0
 export const TASK_UNCHECKED = '\u2610';
 export const TASK_CHECKED = '\u2611';
 
+/** A token as it stands in an attribute; URLs are percent-encoded by then. */
+const TOKEN_IN_ATTRIBUTE = /(?:\uE000|%EE%80%80)[a-z]\d+(?:\uE001|%EE%80%81)/gu;
+
 const EMPTY_BLOCK = '<div><br></div>';
 
 function visitElements(node: Element | HastRoot, visit: (element: Element) => void): void {
@@ -43,6 +46,9 @@ function adaptForMail(root: HastRoot): void {
     if (element.tagName === 'ul' || element.tagName === 'li' || element.tagName === 'code') {
       delete element.properties.className;
     }
+    for (const [name, value] of Object.entries(element.properties)) {
+      if (typeof value === 'string') element.properties[name] = value.replace(TOKEN_IN_ATTRIBUTE, '');
+    }
     element.children = element.children.map((child) =>
       child.type === 'element' && child.tagName === 'input'
         ? { type: 'text', value: child.properties.checked ? TASK_CHECKED : TASK_UNCHECKED }
@@ -50,12 +56,26 @@ function adaptForMail(root: HastRoot): void {
   });
 }
 
-/** Markdown to sanitized HTML. A single newline is a line break, as in mail. */
-export function renderMarkdown(source: string): string {
+/** Images written as Markdown name a remote file, which the preview must not load. */
+function showImagesAsSource(root: HastRoot): void {
+  visitElements(root, (element) => {
+    element.children = element.children.map((child): ElementContent =>
+      child.type === 'element' && child.tagName === 'img'
+        ? { type: 'text', value: `![${child.properties.alt ?? ''}](${child.properties.src ?? ''})` }
+        : child);
+  });
+}
+
+/**
+ * Markdown to sanitized HTML. A single newline is a line break, as in mail.
+ * Embed tokens are left in text only, never in an attribute.
+ */
+export function renderMarkdown(source: string, { isPreview = false } = {}): string {
   const tree = parseMarkdown(source);
   newlineToBreak(tree);
   const html = toHast(tree) as HastRoot;
   adaptForMail(html);
+  if (isPreview) showImagesAsSource(html);
   html.children = html.children.filter((node) => node.type !== 'text' || node.value.trim() !== '');
   return sanitizeRichTextHtml(toHtml(html));
 }
@@ -92,7 +112,11 @@ export function documentContent(source: string, registry: EmbedRegistry): Markdo
     if (section.type === 'embed') {
       const { embed } = section.token;
       html.push(embedHtml(embed));
-      textParts.push({ text: embedPlainText(embed), originId: embed.originId });
+      textParts.push({
+        text: embedPlainText(embed),
+        originId: embed.originId,
+        isQuote: embed.kind === 'quote',
+      });
       continue;
     }
     // The newline beside a block token separates it from the text.

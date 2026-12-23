@@ -14,7 +14,7 @@ import {
   TRACKED_ORIGIN_TOUCHED_ATTRIBUTE,
 } from '../compose-provenance';
 import { richTextPlainText, sanitizeRichTextToDOMFragment } from '../rich-text';
-import { blockEmbedBreaks, type Embed, type EmbedRegistry } from './embeds';
+import { blockEmbedBreaks, foreignFragment, type Embed, type EmbedRegistry } from './embeds';
 import { renderMarkdown, TABLE_ATTRIBUTES } from './render';
 
 const BLOCK_TAGS = new Set([
@@ -30,6 +30,7 @@ const EQUIVALENT_TAGS: Record<string, string> = {
 
 const LOCAL_IMAGE = /^(?:blob|cid|data):/iu;
 const BARE_URL = /^https?:\/\/[^\s<>()[\]*_~`\\]*[\w/]$/u;
+const BARE_URL_NEIGHBOR = /^\s?$/u;
 
 /** Elements whose meaning Markdown can carry over from a pasted fragment. */
 const FORMATTED_PASTE = 'a[href],strong,b,em,i,del,s,strike,ul,ol,h1,h2,h3,h4,h5,h6,table,blockquote,pre,code,hr';
@@ -37,16 +38,23 @@ const FORMATTED_PASTE = 'a[href],strong,b,em,i,del,s,strike,ul,ol,h1,h2,h3,h4,h5
 const linkHandler: Handle = (node: Link, parent, state, info) => {
   const [child] = node.children;
   const isBare = node.children.length === 1 && !node.title
-    && child.type === 'text' && child.value === node.url && BARE_URL.test(node.url);
+    && child.type === 'text' && child.value === node.url && BARE_URL.test(node.url)
+    && BARE_URL_NEIGHBOR.test(info.before) && BARE_URL_NEIGHBOR.test(info.after);
   return isBare ? node.url : defaultHandlers.link(node, parent, state, info);
 };
 
 /** Line breaks are plain newlines; headings and table cells cannot hold one. */
 const breakHandler: Handle = (_node, parent) => (parent?.type === 'paragraph' ? '\n' : ' ');
 
-function serialize(tree: Nodes): string {
+interface SerializeOptions {
+  /** Uses the other list markers, which start a new list right after a list. */
+  usesOtherMarkers?: boolean;
+}
+
+function serialize(tree: Nodes, { usesOtherMarkers = false }: SerializeOptions = {}): string {
   return toMarkdown(tree, {
-    bullet: '-',
+    bullet: usesOtherMarkers ? '*' : '-',
+    bulletOrdered: usesOtherMarkers ? ')' : '.',
     emphasis: '*',
     fences: true,
     listItemIndent: 'one',
@@ -99,6 +107,30 @@ function tokenizeLocalImages(root: HTMLElement, registry: EmbedRegistry): void {
   }
 }
 
+/** Moves spaces out of the edges of bold, italic and struck text, where Markdown cannot have them. */
+function hoistEdgeSpaces(root: HTMLElement): void {
+  const spans = Array.from(root.querySelectorAll('strong,b,em,i,del,s,strike')).reverse();
+  for (const span of spans) {
+    const { firstChild, lastChild } = span;
+    if (firstChild?.nodeType === Node.TEXT_NODE) {
+      const space = /^\s+/u.exec(firstChild.nodeValue ?? '')?.[0];
+      if (space) {
+        firstChild.nodeValue = firstChild.nodeValue!.slice(space.length);
+        span.before(space);
+      }
+    }
+    if (lastChild?.nodeType === Node.TEXT_NODE) {
+      const space = /\s+$/u.exec(lastChild.nodeValue ?? '')?.[0];
+      if (space) {
+        lastChild.nodeValue = lastChild.nodeValue!.slice(0, -space.length);
+        span.after(space);
+      }
+    }
+    if (!span.firstElementChild && !span.textContent) span.remove();
+  }
+  root.normalize();
+}
+
 const BLOCK_EDGE = [...BLOCK_TAGS].join('|');
 const SPACE_AT_BLOCK_EDGE = new RegExp(
   `(?:<BR>|[ \\t\\n])*(</?(?:${BLOCK_EDGE})(?: [^>]*)?>)[ \\t\\n]*`,
@@ -142,21 +174,26 @@ function canonicalHtml(root: ParentNode): string {
     .trim();
 }
 
-function convertElement(element: HTMLElement): string {
+function convertElement(element: HTMLElement, options?: SerializeOptions): string {
   const holder = document.createElement('div');
   holder.append(element);
   const tree = fromDom(holder) as HastNodes;
-  return serialize(toMdast(tree) as Nodes);
+  return serialize(toMdast(tree) as Nodes, options);
 }
 
 /** Markdown for `element`, or null when Markdown would change how it renders. */
-function losslessMarkdown(element: HTMLElement, registry: EmbedRegistry): string | null {
+function losslessMarkdown(
+  element: HTMLElement,
+  registry: EmbedRegistry,
+  options?: SerializeOptions,
+): string | null {
   const copy = element.cloneNode(true) as HTMLElement;
   tokenizeLocalImages(copy, registry);
   const holder = document.createElement('div');
   holder.append(copy);
+  hoistEdgeSpaces(holder);
   const expected = canonicalHtml(holder);
-  const markdown = convertElement(copy);
+  const markdown = convertElement(copy, options);
   const rendered = canonicalHtml(sanitizeRichTextToDOMFragment(renderMarkdown(markdown)));
   return rendered === expected ? markdown : null;
 }
@@ -164,6 +201,8 @@ function losslessMarkdown(element: HTMLElement, registry: EmbedRegistry): string
 interface Chunk {
   type: 'embed' | 'markdown';
   source: string;
+  /** Set for a list: its tag and which markers it uses. */
+  list?: { tag: string; usesOtherMarkers: boolean };
 }
 
 class HtmlImporter {
@@ -291,9 +330,21 @@ class HtmlImporter {
   private importBlock(element: HTMLElement): void {
     this.flushLines();
     if (element.tagName === 'P' && isBlank([element])) return;
-    const source = losslessMarkdown(element, this.registry);
-    if (source !== null) this.chunks.push({ type: 'markdown', source });
-    else this.addEmbed({ kind: 'html', html: element.outerHTML });
+    // Two lists in a row would read as one if they shared a marker.
+    const above = this.chunks.at(-1)?.list;
+    const { tagName: tag } = element;
+    const usesOtherMarkers = above?.tag === tag && !above.usesOtherMarkers;
+    const source = losslessMarkdown(element, this.registry, { usesOtherMarkers });
+    if (source === null) {
+      this.addEmbed({ kind: 'html', html: element.outerHTML });
+      return;
+    }
+    const isList = tag === 'UL' || tag === 'OL';
+    this.chunks.push({
+      type: 'markdown',
+      source,
+      ...(isList ? { list: { tag, usesOtherMarkers } } : {}),
+    });
   }
 
   private addEmbed(embed: Embed): void {
@@ -309,7 +360,7 @@ class HtmlImporter {
  */
 export function importDraftHtml(html: string, registry: EmbedRegistry): string {
   const importer = new HtmlImporter(registry);
-  importer.importChildren(sanitizeRichTextToDOMFragment(html));
+  importer.importChildren(foreignFragment(html));
   importer.finish();
   const source = importer.chunks.reduce((text, chunk, index, chunks) => {
     if (index === 0) return chunk.source;
@@ -326,11 +377,12 @@ export function importDraftHtml(html: string, registry: EmbedRegistry): string {
 /** Markdown for `html`, keeping its structure and dropping its styling. */
 export function approximateMarkdown(html: string, registry: EmbedRegistry): string {
   const holder = document.createElement('div');
-  holder.append(sanitizeRichTextToDOMFragment(html));
+  holder.append(foreignFragment(html));
   tokenizeLocalImages(holder, registry);
   for (const image of Array.from(holder.querySelectorAll('img'))) {
     image.replaceWith(image.alt.trim());
   }
+  hoistEdgeSpaces(holder);
   return convertElement(holder).trim();
 }
 
@@ -350,7 +402,7 @@ function quoteOfText(text: string): Blockquote {
 
 /** `>`-quoted Markdown for a quoted message, ready for inline replies. */
 export function quotedMarkdown(html: string, registry: EmbedRegistry): string {
-  const fragment = sanitizeRichTextToDOMFragment(html);
+  const fragment = foreignFragment(html);
   const usesLayoutTables = fragment.querySelector('table') !== null;
   const parts: string[] = [];
   let header = document.createElement('div');
@@ -377,7 +429,7 @@ export function quotedMarkdown(html: string, registry: EmbedRegistry): string {
 /** Markdown for clipboard HTML, or null when it carries no formatting worth keeping. */
 export function pastedMarkdown(html: string, registry: EmbedRegistry): string | null {
   const holder = document.createElement('div');
-  holder.append(sanitizeRichTextToDOMFragment(html));
+  holder.append(foreignFragment(html));
   // Google Docs wraps the whole clipboard in a non-bold <b>.
   for (const wrapper of Array.from(holder.querySelectorAll<HTMLElement>('b[style]'))) {
     if (wrapper.style.fontWeight === 'normal') wrapper.replaceWith(...Array.from(wrapper.childNodes));

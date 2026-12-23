@@ -22,7 +22,7 @@ Extends R-4.2 and R-4.8 in `specs/001-mvp-scope/spec.md`.
 | MC-3.2 🟩 Done | An existing draft shall open as Markdown only where rendering that Markdown gives the same HTML back; every other block shall open as an embed. |
 | MC-3.3 🟩 Done | A block embed shall always have an editable line above and below it, and typing shall not place text on the embed's own line. |
 | MC-3.4 🟩 Done | A quoted message shall offer **Reply inline**, which converts it to a Markdown quote. An embed can be removed. Both shall be undoable. |
-| MC-3.5 🟩 Done | Changing the From identity shall replace only the signature embed. |
+| MC-3.5 🟩 Done | Changing the From identity shall replace only the signature embed and its plain text. Undo shall not bring back the previous signature. |
 | MC-4.1 🟩 Done | Enter shall continue a list or quote, and on an empty item shall move out one level or leave the block. Tab and Shift+Tab shall nest list items; anywhere else Tab shall move focus. |
 | MC-4.2 🟩 Done | Ctrl/Cmd with B, I, E, Shift+X and K shall toggle bold, italic, code and strikethrough and insert a link. |
 | MC-4.3 🟩 Done | Pasted HTML shall become Markdown, and a URL pasted over a selection shall link it. Pasted and dropped images shall be inlined and resizable as in R-4.8, without alignment controls; other files shall become attachments. |
@@ -31,7 +31,8 @@ Extends R-4.2 and R-4.8 in `specs/001-mvp-scope/spec.md`.
 
 - An embed appears in the source as a private-use token
   (`U+E000 <kind><n> U+E001`). `EmbedRegistry` maps the token to its HTML for
-  one editor session. Tokens never reach the draft or the message.
+  one editor session. Tokens never reach the draft or the message, and
+  delimiters in drafts, received messages and pasted content are removed.
 - `src/utils/markdown/` holds the parser setup, HTML rendering, draft import,
   preview decorations and key commands. The editor is a separate chunk loaded
   on the first compose.

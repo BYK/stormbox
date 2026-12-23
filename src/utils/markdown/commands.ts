@@ -51,34 +51,65 @@ function nextMarker(marker: string): string {
   return ordered ? `${Number(ordered[1]) + 1}${ordered[2]} ` : `${marker[0]} `;
 }
 
+/** Moves list items one level in or out and numbers them for the list they join. */
 function shiftListItem(view: EditorView, direction: 1 | -1): boolean {
   const { state } = view;
-  const changes: ChangeSpec[] = [];
-  let inList = false;
   const { from, to } = state.selection.main;
+  const changes: ChangeSpec[] = [];
+  const moved = new Map<number, BlockPrefix>();
+  const itemAt = (number: number) =>
+    moved.get(number) ?? blockPrefix(state, state.doc.line(number).from);
+  /** The nearest item above line `number` that is indented by at most `indent`. */
+  const itemAbove = (number: number, indent: number) => {
+    for (let at = number - 1; at > 0; at -= 1) {
+      const line = state.doc.line(at);
+      const item = itemAt(at);
+      if (item?.marker && item.indent.length <= indent) return item;
+      const isInList = !/^\S/u.test(line.text) || /\bmd-(?:lazy|list)\b/u.test(lineClasses(state, line.from));
+      if (!isInList) return null;
+    }
+    return null;
+  };
+  let inList = false;
   for (let at = from; at <= to;) {
     const line = state.doc.lineAt(at);
     at = line.to + 1;
-    const prefix = blockPrefix(state, line.from);
-    if (!prefix?.marker) continue;
-    const start = line.from + prefix.quote.length;
-    if (direction < 0) {
-      if (!prefix.indent) continue;
-      inList = true;
-      const width = Math.min(prefix.indent.length, prefix.marker.length);
-      changes.push({ from: start, to: start + width });
-      continue;
+    const item = blockPrefix(state, line.from);
+    if (!item?.marker) continue;
+    const width = item.indent.length;
+    let indent: number;
+    if (direction > 0) {
+      const parent = itemAbove(line.number, width);
+      if (!parent) continue;
+      indent = parent.indent.length + parent.marker.length;
+      if (indent <= width) continue;
+    } else {
+      if (width === 0) continue;
+      indent = itemAbove(line.number, width - 1)?.indent.length ?? 0;
     }
-    const above = line.number > 1
-      ? blockPrefix(state, state.doc.line(line.number - 1).from)
-      : null;
-    if (!above?.marker || above.indent.length < prefix.indent.length) continue;
     inList = true;
-    const width = above.indent.length + above.marker.length - prefix.indent.length;
-    changes.push({ from: start, insert: ' '.repeat(width) });
+    const sibling = itemAbove(line.number, indent);
+    const ordered = /^\d+([.)])/u.exec(item.marker);
+    let { marker } = item;
+    if (ordered) {
+      marker = sibling?.indent.length === indent && /^\d/u.test(sibling.marker)
+        ? nextMarker(sibling.marker)
+        : `1${ordered[1]} `;
+    }
+    moved.set(line.number, { ...item, indent: ' '.repeat(indent), marker });
+    const start = line.from + item.quote.length;
+    changes.push(
+      { from: start, to: start + width, insert: ' '.repeat(indent) },
+      { from: start + width, to: start + width + item.marker.length, insert: marker },
+    );
   }
   if (!inList) return false;
-  view.dispatch({ changes, userEvent: direction > 0 ? 'input.indent' : 'delete.dedent' });
+  const update = state.changes(changes);
+  view.dispatch({
+    changes: update,
+    selection: state.selection.map(update, 1),
+    userEvent: direction > 0 ? 'input.indent' : 'delete.dedent',
+  });
   return true;
 }
 

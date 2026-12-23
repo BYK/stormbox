@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { history, historyKeymap, redo, standardKeymap } from '@codemirror/commands';
-import { Annotation, EditorState, type ChangeSpec } from '@codemirror/state';
+import { Annotation, EditorState, Transaction, type ChangeSpec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 
 import {
@@ -57,6 +57,11 @@ let registry = new EmbedRegistry();
 let lastCopy: { source: string; text: string } | null = null;
 let scriptedBaseline: string | null = null;
 
+/** Windows clipboards use CRLF. */
+function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/gu, '\n');
+}
+
 function getContent(): MarkdownContent {
   return documentContent(view?.state.doc.toString() ?? '', registry);
 }
@@ -92,8 +97,10 @@ function createState(html: string): EditorState {
         lastCopy = { source, text };
         return text;
       }),
-      EditorView.clipboardInputFilter.of((text) =>
-        text === lastCopy?.text ? lastCopy.source : EmbedRegistry.stripTokens(text)),
+      EditorView.clipboardInputFilter.of((input) => {
+        const text = normalizeNewlines(input);
+        return text === lastCopy?.text ? lastCopy.source : EmbedRegistry.stripTokens(text);
+      }),
       EditorView.domEventHandlers({
         drop: handleDrop,
         paste: handlePaste,
@@ -138,7 +145,12 @@ function updateTrackedContent(originId: string, html: string): void {
       ? { from: quote.from, insert: `${token}\n` }
       : { from: source.length, insert: `\n${token}` };
   }
-  if (changes) view.dispatch({ changes, annotations: externalChange.of(true) });
+  if (!changes) return;
+  // Undo must not bring back the signature of another sender.
+  view.dispatch({
+    changes,
+    annotations: [externalChange.of(true), Transaction.addToHistory.of(false)],
+  });
 }
 
 function insertText(text: string, userEvent = 'input.paste'): void {
@@ -146,15 +158,16 @@ function insertText(text: string, userEvent = 'input.paste'): void {
   view.dispatch(view.state.replaceSelection(text), { userEvent, scrollIntoView: true });
 }
 
-function pasteText(text: string): void {
+function pasteText(input: string): void {
   if (!view) return;
+  const text = normalizeNewlines(EmbedRegistry.stripTokens(input));
   const { from, to, empty } = view.state.selection.main;
   const selected = view.state.sliceDoc(from, to);
   const url = text.trim();
   if (!empty && selected.trim() && !selected.includes('\n') && LONE_URL.test(url)) {
     insertText(`[${selected}](${linkDestination(url)})`);
   } else {
-    insertText(EmbedRegistry.stripTokens(text).replace(/\r\n?/gu, '\n'));
+    insertText(text);
   }
 }
 
@@ -183,7 +196,7 @@ function handlePaste(event: ClipboardEvent): boolean {
     if (props.allowFiles) void insertFiles(files);
     return true;
   }
-  if (text && text.replace(/\r\n?/gu, '\n') === lastCopy?.text) return false;
+  if (text && normalizeNewlines(text) === lastCopy?.text) return false;
   if (LONE_URL.test(text.trim())) {
     pasteText(text);
     return true;
