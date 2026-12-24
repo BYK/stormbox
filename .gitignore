@@ -60,6 +60,9 @@ tests/browserstack/browserstackSetupConfig.json
 # Cloudflare Workers (infra/jmap-bridge) local state
 .wrangler/
 
+# Filled-in PWABuilder requests
+packaging/out/
+
 # Per-deployment Worker configuration
 infra/*/wrangler.local.*
 

@@ -1,0 +1,23 @@
+{
+  "analysisId": null,
+  "appVersion": "0.1.0",
+  "appVersionCode": 1,
+  "backgroundColor": "#FFFFFF",
+  "display": "standalone",
+  "enableNotifications": true,
+  "fallbackType": "customtabs",
+  "host": "%APP_HOST%",
+  "iconUrl": "%APP_ORIGIN%/icon-512.png",
+  "includeSourceCode": true,
+  "launcherName": "Stormbox",
+  "name": "Stormbox",
+  "navigationColor": "#FFFFFF",
+  "orientation": "default",
+  "packageId": "%ANDROID_PACKAGE_ID%",
+  "signingMode": "none",
+  "splashScreenFadeOutDuration": 300,
+  "startUrl": "/?view=attention",
+  "themeColor": "#FFFFFF",
+  "webManifestUrl": "%APP_ORIGIN%/site.webmanifest",
+  "pwaUrl": "%APP_ORIGIN%/"
+}

@@ -1,0 +1,52 @@
+{
+  "name": "Stormbox",
+  "packageId": "%WINDOWS_PACKAGE_ID%",
+  "url": "%APP_ORIGIN%/?view=attention",
+  "startUrl": "%APP_ORIGIN%/?view=attention",
+  "version": "1.0.0",
+  "allowSigning": true,
+  "publisher": {
+    "displayName": "%WINDOWS_PUBLISHER_NAME%",
+    "commonName": "%WINDOWS_PUBLISHER_ID%"
+  },
+  "generateModernPackage": true,
+  "classicPackage": {
+    "generate": false
+  },
+  "edgeHtmlPackage": {
+    "generate": false
+  },
+  "manifestUrl": "%APP_ORIGIN%/site.webmanifest",
+  "manifest": {
+    "id": "/",
+    "name": "Stormbox",
+    "short_name": "Stormbox",
+    "start_url": "/?view=attention",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#ffffff",
+    "icons": [
+      {
+        "src": "%APP_ORIGIN%/icon-192.png",
+        "sizes": "192x192",
+        "type": "image/png"
+      },
+      {
+        "src": "%APP_ORIGIN%/icon-512.png",
+        "sizes": "512x512",
+        "type": "image/png"
+      }
+    ]
+  },
+  "images": {
+    "baseImage": "%APP_ORIGIN%/icon-512.png",
+    "backgroundColor": "transparent",
+    "padding": 0
+  },
+  "resourceLanguage": "en-US",
+  "targetDeviceFamilies": [
+    "Desktop"
+  ],
+  "enableWebAppWidgets": false,
+  "usePWABuilderWithCustomManifest": true
+}
