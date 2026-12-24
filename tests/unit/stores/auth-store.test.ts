@@ -28,12 +28,14 @@ vi.mock('../../../src/services/navigation', () => navigation);
 const definesOverrides = vi.hoisted(() => ({
   STAFF_APP_URL: '',
   JMAP_SERVER_URL: undefined as string | undefined,
+  BROWSER_SESSION: false,
 }));
 vi.mock('../../../src/defines', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/defines')>();
   return {
     ...actual,
     get STAFF_APP_URL() { return definesOverrides.STAFF_APP_URL; },
+    get BROWSER_SESSION() { return definesOverrides.BROWSER_SESSION; },
     get JMAP_SERVER_URL() { return definesOverrides.JMAP_SERVER_URL ?? actual.JMAP_SERVER_URL; },
   };
 });
@@ -73,6 +75,7 @@ beforeEach(() => {
   __resetRepositoryForTests();
   definesOverrides.STAFF_APP_URL = '';
   definesOverrides.JMAP_SERVER_URL = undefined;
+  definesOverrides.BROWSER_SESSION = false;
   navigation.currentHref.mockReset();
   navigation.currentHref.mockReturnValue('https://webmail.thundermail.com/');
   navigation.replaceLocation.mockReset();
@@ -170,14 +173,15 @@ describe('auth-store', () => {
     auth.$reset();
   });
 
-  it('opens the BYK inbox while a remembered browser cookie is validated', async () => {
-    definesOverrides.JMAP_SERVER_URL = 'https://jmap.byk.im';
-    vi.stubGlobal('location', { origin: 'https://webmail.byk.im', search: '?app-password' });
+  it('opens the cached inbox while a remembered browser cookie is validated', async () => {
+    definesOverrides.JMAP_SERVER_URL = 'https://jmap.example.com';
+    definesOverrides.BROWSER_SESSION = true;
+    vi.stubGlobal('location', { origin: 'https://webmail.example.com', search: '?app-password' });
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
     try {
-      const account = { id: 42, server_origin: 'https://jmap.byk.im', remote_account_id: 'owner', display_name: 'Owner' };
+      const account = { id: 42, server_origin: 'https://jmap.example.com', remote_account_id: 'owner', display_name: 'Owner' };
       writeCachedAccount(account);
-      localStorage.setItem('stormbox.bykBrowserSession', 'remembered');
+      localStorage.setItem('stormbox.browserSession', 'remembered');
       const repo = { ...makeRepo(), getAccount: vi.fn().mockResolvedValue(account) };
       let finishConnection!: (value: { accountId: number }) => void;
       repo.startSyncAccount.mockReturnValue(new Promise((resolve) => { finishConnection = resolve; }));

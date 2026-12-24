@@ -7,6 +7,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "preview": "vite preview",
+    "package:config": "node scripts/packaging.mjs",
     "serve": "vite preview",
     "test": "npm run test:unit && npm run typecheck",
     "test:unit": "vitest run",
