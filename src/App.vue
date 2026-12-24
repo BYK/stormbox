@@ -59,6 +59,7 @@ import StorageUsageBar from './components/StorageUsageBar.vue';
 import StoreErrorToast from './components/StoreErrorToast.vue';
 import BulkOperationOverlay from './components/BulkOperationOverlay.vue';
 import AppDrawer from './components/AppDrawer.vue';
+import ComposeFab from './components/ComposeFab.vue';
 import TopNavMenu from './components/TopNavMenu.vue';
 import AccountAvatarMenu from './components/AccountAvatarMenu.vue';
 import WelcomeModal from './components/WelcomeModal.vue';
@@ -536,6 +537,15 @@ watch(
   { immediate: true },
 );
 
+const composeDisabled = computed(() => imapFolderSelected.value && !imapMail.value?.canCompose);
+const composeDocked = computed(() => composeStore.sessions.some(
+  (session) => session.presentation === COMPOSE_PRESENTATION.MINIMIZED,
+));
+const showComposeFab = computed(() => !composeStore.isExpanded
+  && !messageViewMaximized.value
+  // The phone sidebar drawer carries its own New Message button.
+  && !(space.value === 'mail' && singleColumnLayout.value && !folderListHidden.value));
+
 function startCompose() {
   if (imapFolderSelected.value) imapMail.value?.startCompose();
   else composeStore.open();
@@ -1002,7 +1012,7 @@ function unwatchSystemTheme() {
     >
       <aside v-if="space === 'mail'" class="sidebar">
         <header class="sidebar__header">
-          <AppButton class="sidebar__compose" :disabled="imapFolderSelected && !imapMail?.canCompose" @click="startCompose">
+          <AppButton class="sidebar__compose" :disabled="composeDisabled" @click="startCompose">
             <template #iconLeft>
               <Plus :size="16" :stroke-width="2" />
             </template>
@@ -1100,6 +1110,14 @@ function unwatchSystemTheme() {
       :search="quickFilterQuery"
     />
 
+    <!-- v-show keeps the button mounted, so closing the composer it opened can return focus to it. -->
+    <ComposeFab
+      v-if="space !== 'contacts'"
+      v-show="showComposeFab"
+      :disabled="composeDisabled"
+      :above-dock="composeDocked"
+      @click="startCompose"
+    />
     <ComposeManager />
     <StoreErrorToast />
     <BulkOperationOverlay
@@ -1298,6 +1316,24 @@ body.spotlighting .folder-subs {
 }
 .shell > .contacts { grid-column: 4 / -1; }
 
+/* Trailing space in every scroller that can reach the compose button's
+ * corner, so its last row or control scrolls clear of the button. A
+ * pseudo-element, not padding: padding would shrink the size containers
+ * that inline readers measure. */
+.shell {
+  --compose-fab-size: 56px;
+}
+.shell:not(.shell--contacts) :is(
+  .msg-list__scroller,
+  .attention-inbox__scroll,
+  .conversation-reader:not(.conversation-reader--inline) > .conversation-reader__scroll,
+  .message-view:not(.message-view--conversation, [data-inline-mail-reader] *) .message-view__body
+)::after {
+  content: "";
+  display: block;
+  height: calc(var(--compose-fab-size) + 24px);
+}
+
 .shell__notice {
   grid-column: 1 / -1;
   background: var(--top-nav-bg);
@@ -1476,6 +1512,10 @@ body.spotlighting .folder-subs {
 @media (max-width: 639px) {
   .shell {
     --folder-resizer-width: 0px;
+  }
+  /* Toasts span the phone's width, so they rise above the compose button. */
+  .shell:not(.shell--contacts) {
+    --toast-lift: calc(var(--compose-fab-size) + 16px);
   }
   .shell .sidebar-slot {
     position: absolute;

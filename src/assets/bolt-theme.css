@@ -111,6 +111,7 @@ html.palette-bolt.dark .base.primary.filled:not(:disabled) {
 /* Hand-rolled filled buttons: flat --accent + white becomes the gradient
    with the palette's label colour. */
 html.palette-bolt .app-toggle-button.is-active,
+html.palette-bolt .compose-fab,
 html.palette-bolt .msg-list__filter.is-active,
 html.palette-bolt .msg-list__bulk-action--whitelist,
 html.palette-bolt .msg-list__bulk-action--whitelist:hover,
