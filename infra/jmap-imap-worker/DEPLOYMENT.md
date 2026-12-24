@@ -1,33 +1,34 @@
 # Cloudflare deployment
 
 The `stormbox-jmap-imap` Worker serves a JMAP endpoint on `workers.dev` and the
-Attention inbox API on `webmail.byk.im`. The existing Pages project
-`stormbox-byk` serves the app. Its production branch is
-`agent/mail-rules-jmap-sieve`, and app-password sign-in reaches Thundermail
-through `jmap.byk.im`.
+Attention inbox API on the web app's own hostname. The examples use
+`webmail.example.com` for the app and `example.com` for its Cloudflare zone.
 
 ## Configure and deploy the Worker
 
 From this directory in the development container, use an authenticated Wrangler
 session with Workers Scripts edit access and the correct Cloudflare account.
-The `byk.im` route also requires Zone read and Workers Routes edit access.
+The app's route also requires Zone read and Workers Routes edit access.
 
 ```sh
 npm ci
 npm run typecheck
 npm test
 npm run build
-npx wrangler deploy
+npx wrangler deploy --var PUBLIC_ORIGIN:https://webmail.example.com
 npx wrangler secret put RELAY_ACCESS_TOKEN
 npx wrangler secret put IMAP_ACCOUNTS
 npx wrangler secret put IMAP_ACCOUNT_ENCRYPTION_KEY
 npx wrangler secret put RELAY_SESSION_KEY
-npx wrangler deploy --route "webmail.byk.im/api/imap/v1/*" --route "webmail.byk.im/api/push/*"
+npx wrangler deploy --route "webmail.example.com/api/imap/v1/*" --route "webmail.example.com/api/push/*"
 ```
 
+`PUBLIC_ORIGIN` is the exact origin of the web app. Wrangler keeps the value
+from the first deploy, so later deploys do not need `--var`.
+
 The generic JMAP endpoint uses a relay access token of at least 32 random
-characters. On BYK the Thundermail bridge authorizes Attention from the
-current owner's sign-in.
+characters. With a [self-hosted JMAP bridge](../jmap-bridge/README.md#self-hosted-bridge),
+the bridge authorizes Attention from the current owner's sign-in.
 Set the same randomly generated, base64-encoded 32-byte `RELAY_SESSION_KEY`
 on both Workers. Existing browser pairings and push subscriptions created
 before the signing key was configured need to be established again.
@@ -65,7 +66,6 @@ Use `"mode": "starttls"` and the server's explicit-TLS port when appropriate.
 Use a public IMAP hostname with a publicly trusted certificate. Keep account
 IDs stable for the same mailbox login so the gateway continues to use its
 existing Durable Object. Use a new ID when changing the provider or login.
-Set `PUBLIC_ORIGIN` to `https://webmail.byk.im` for the BYK deployment.
 Accounts added from Attention use TLS on port 993 or STARTTLS on port 143.
 Gmail uses `imap.gmail.com` on port 993 and a Google app password. Changes to
 an existing account's login endpoint require removing and adding the account
@@ -82,10 +82,10 @@ Workspace address as a test user. External apps in Testing receive
 seven-day refresh tokens for this mail scope. The Workspace policy
 still governs access. [Google OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
-Register this authorized redirect URI for the BYK deployment.
+Register this authorized redirect URI, with the app's own origin.
 
 ```text
-https://webmail.byk.im/api/imap/v1/oauth/google/callback
+https://webmail.example.com/api/imap/v1/oauth/google/callback
 ```
 
 Authorize the `openid`, `email`, and `https://mail.google.com/` scopes.
@@ -113,22 +113,20 @@ refresh through the app's JMAP connection while the app is open.
 
 ## Publish the app
 
-Push the verified frontend to the Pages production branch and wait for the
-`stormbox-byk` deployment. The existing build command is `npm run build` and
-its output directory is `dist`. Preserve the app-password and service settings
-in the [BYK deployment guide](../../docs/byk-cloudflare-deployment.md).
+Build the web app with `npm run build` and publish `dist` on the origin set in
+`PUBLIC_ORIGIN`.
 
-Route `webmail.byk.im/api/imap/v1/*` to `stormbox-jmap-imap` in the `byk.im`
-zone. The route applies only to that path prefix, so Pages continues to host
-mail and the PWA. The separate `jmap.byk.im` Thundermail bridge continues to
-serve the primary account and Sieve rules.
+Route `webmail.example.com/api/imap/v1/*` to `stormbox-jmap-imap` in the app's
+zone. The route applies only to that path prefix, so the static host continues
+to serve mail and the PWA. The JMAP server continues to serve the primary
+account and Sieve rules.
 
 Check the published app and API paths:
 
 ```sh
-curl --silent --show-error --head https://webmail.byk.im/
-curl --silent --show-error --include https://webmail.byk.im/api/imap/v1/health
-curl --silent --show-error --include https://webmail.byk.im/api/imap/v1/accounts
+curl --silent --show-error --head https://webmail.example.com/
+curl --silent --show-error --include https://webmail.example.com/api/imap/v1/health
+curl --silent --show-error --include https://webmail.example.com/api/imap/v1/accounts
 ```
 
 The app returns HTML, the health endpoint returns JSON, and the accounts

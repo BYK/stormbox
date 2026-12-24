@@ -5,9 +5,15 @@ import {
 
 import worker from '../../../infra/jmap-bridge/src/index';
 import {
-  BYK_ROUTE, classifyHost, PROD_ROUTE, STAGE_ROUTE, selectRoute, TEST_UPSTREAM_HEADER,
+  classifyHost, customRoute, PROD_ROUTE, STAGE_ROUTE, selectRoute, TEST_UPSTREAM_HEADER,
 } from '../../../infra/jmap-bridge/src/routes';
 import { rewriteHttpHost, rewriteSessionUrls } from '../../../infra/jmap-bridge/src/http';
+
+const CUSTOM_CONFIG = {
+  BRIDGE_ORIGIN: 'https://jmap.example.com',
+  WEBMAIL_ORIGIN: 'https://webmail.example.com',
+  UPSTREAM_ORIGIN: 'https://mail.example.com',
+};
 
 const STAGE_SESSION_BODY = JSON.stringify({
   capabilities: {
@@ -35,10 +41,28 @@ const STAGE_SESSION_BODY = JSON.stringify({
 // routes.ts
 // ---------------------------------------------------------------------------
 describe('jmap-bridge routes.selectRoute', () => {
-  it('selects Thundermail production through the byk.im bridge', () => {
-    const route = selectRoute(new Request('https://jmap.byk.im/jmap/'));
-    expect(route?.upstream).toBe('https://mail.thundermail.com');
-    expect(route?.httpBridgeOrigin).toBe('https://jmap.byk.im');
+  it('selects the configured upstream on a self-hosted bridge', () => {
+    const request = new Request('https://jmap.example.com/jmap/');
+    const route = selectRoute(request, CUSTOM_CONFIG);
+    expect(route?.upstream).toBe('https://mail.example.com');
+    expect(route?.httpBridgeOrigin).toBe('https://jmap.example.com');
+    expect(route?.wsBridgeOrigin).toBe('wss://jmap.example.com');
+    expect(selectRoute(request)).toBeNull();
+    expect(selectRoute(new Request('https://attacker.example/jmap/'), CUSTOM_CONFIG)).toBeNull();
+  });
+
+  it('serves nothing on a partial or mistyped self-hosted configuration', () => {
+    for (const key of ['BRIDGE_ORIGIN', 'WEBMAIL_ORIGIN', 'UPSTREAM_ORIGIN'] as const) {
+      for (const value of [undefined, '', 'jmap.example.com', 'http://jmap.example.com', 'https://jmap.example.com/']) {
+        expect(customRoute({ ...CUSTOM_CONFIG, [key]: value })).toBeNull();
+      }
+    }
+  });
+
+  it('does not let a self-hosted configuration replace the hosted routes', () => {
+    expect(selectRoute(new Request('https://jmap.thundermail.com/jmap/'), {
+      ...CUSTOM_CONFIG, BRIDGE_ORIGIN: 'https://jmap.thundermail.com',
+    })).toBe(PROD_ROUTE);
   });
 
   it('selects prod for jmap.thundermail.com', () => {
@@ -72,7 +96,7 @@ describe('jmap-bridge routes.selectRoute', () => {
 
 describe('jmap-bridge routes.classifyHost', () => {
   it('classifies jmap / workers-dev / unknown', () => {
-    expect(classifyHost('jmap.byk.im')).toBe('jmap');
+    expect(classifyHost('jmap.example.com')).toBe('jmap');
     expect(classifyHost('jmap.stage-thundermail.com')).toBe('jmap');
     expect(classifyHost('jmap.thundermail.com')).toBe('jmap');
     expect(classifyHost('x.workers.dev')).toBe('workers-dev');
@@ -83,10 +107,8 @@ describe('jmap-bridge routes.classifyHost', () => {
 });
 
 describe('jmap-bridge routes.allowedOrigins', () => {
-  it('the byk.im bridge allows only its paired webmail origin', () => {
-    expect(BYK_ROUTE.allowedOrigins.has('https://webmail.byk.im')).toBe(true);
-    expect(BYK_ROUTE.allowedOrigins.has('https://webmail.thundermail.com')).toBe(false);
-    expect(BYK_ROUTE.allowedOrigins.has('https://localhost:3000')).toBe(false);
+  it('a self-hosted bridge allows only its paired webmail origin', () => {
+    expect([...customRoute(CUSTOM_CONFIG)!.allowedOrigins]).toEqual(['https://webmail.example.com']);
   });
 
   it('stage allows the stage webmail and local dev origins', () => {
@@ -108,11 +130,11 @@ describe('jmap-bridge routes.allowedOrigins', () => {
   });
 });
 
-describe('BYK JMAP browser sessions', () => {
-  const origin = 'https://webmail.byk.im';
-  const bridge = 'https://jmap.byk.im';
+describe('self-hosted JMAP browser sessions', () => {
+  const origin = 'https://webmail.example.com';
+  const bridge = 'https://jmap.example.com';
   const auth = `Basic ${btoa('test@example.net:password-for-tests')}`;
-  const env = { BROWSER_SESSION_KEY: btoa('a'.repeat(32)) };
+  const env = { ...CUSTOM_CONFIG, BROWSER_SESSION_KEY: btoa('a'.repeat(32)) };
   const sessionEndpoint = `${bridge}/jmap/browser-session`;
   let upstream: ReturnType<typeof vi.fn>;
 
@@ -157,15 +179,15 @@ describe('BYK JMAP browser sessions', () => {
       headers: { Origin: origin, Upgrade: 'websocket', Cookie: cookie },
     }), env);
     const upgrade = upstream.mock.calls[2][0] as Request;
-    expect(upgrade.url).toBe('https://mail.thundermail.com/jmap/ws');
+    expect(upgrade.url).toBe('https://mail.example.com/jmap/ws');
     expect(upgrade.headers.get('Authorization')).toBe(auth);
     expect(upgrade.headers.get('Cookie')).toBeNull();
   });
 
-  it('only allows cookie sign-in and use from the exact BYK webmail origin', async () => {
+  it('only allows cookie sign-in and use from the exact webmail origin', async () => {
     const cookie = (await worker.fetch(signInRequest(), env)).headers.get('Set-Cookie')!.split(';')[0];
     upstream.mockClear();
-    for (const from of ['https://jmap.byk.im', 'https://other.byk.im', 'https://webmail.byk.im.example.org', 'http://webmail.byk.im']) {
+    for (const from of ['https://jmap.example.com', 'https://other.example.com', 'https://webmail.example.com.example.org', 'http://webmail.example.com']) {
       expect((await worker.fetch(signInRequest(from), env)).status).toBe(403);
       const resumed = await worker.fetch(new Request(`${bridge}/jmap/session`, {
         headers: { Origin: from, Cookie: cookie, 'X-Stormbox-Session': '1' },
@@ -176,7 +198,7 @@ describe('BYK JMAP browser sessions', () => {
         headers: { Origin: from, Upgrade: 'websocket', Cookie: cookie },
       }), env)).status).toBe(403);
     }
-    expect((await worker.fetch(signInRequest(origin, 'http://jmap.byk.im/jmap/browser-session'), env)).status).toBe(403);
+    expect((await worker.fetch(signInRequest(origin, 'http://jmap.example.com/jmap/browser-session'), env)).status).toBe(403);
     expect((await worker.fetch(signInRequest('https://webmail.thundermail.com', 'https://jmap.thundermail.com/jmap/browser-session'), env)).status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
   });
@@ -186,7 +208,7 @@ describe('BYK JMAP browser sessions', () => {
     const response = await worker.fetch(signInRequest(), env);
     expect(response.status).toBe(401);
     expect(response.headers.get('Set-Cookie')).toBeNull();
-    expect((await worker.fetch(signInRequest())).status).toBe(503);
+    expect((await worker.fetch(signInRequest(), CUSTOM_CONFIG)).status).toBe(503);
   });
 
   it('issues a short-lived relay proof only to the owner with a currently valid session', async () => {
@@ -197,7 +219,7 @@ describe('BYK JMAP browser sessions', () => {
     });
     upstream.mockClear();
     expect((await worker.fetch(proofRequest(origin, ''), owner)).status).toBe(401);
-    expect((await worker.fetch(proofRequest('https://other.byk.im'), owner)).status).toBe(403);
+    expect((await worker.fetch(proofRequest('https://other.example.com'), owner)).status).toBe(403);
     expect((await worker.fetch(proofRequest(), { ...owner, RELAY_OWNER_EMAIL: 'another@example.net' })).status).toBe(403);
     expect(upstream).not.toHaveBeenCalled();
 
@@ -403,27 +425,30 @@ describe('jmap-bridge WebSocket upgrade auth bridge', () => {
 
   it('requires the paired webmail Origin on WebSocket upgrades', async () => {
     const missing = await worker.fetch(
-      new Request('https://jmap.byk.im/jmap/ws?basic=dXNlcjpwYXNz', {
+      new Request('https://jmap.example.com/jmap/ws?basic=dXNlcjpwYXNz', {
         headers: { Upgrade: 'websocket', Connection: 'Upgrade' },
       }),
+      CUSTOM_CONFIG,
     );
     const wrong = await worker.fetch(
-      new Request('https://jmap.byk.im/jmap/ws?basic=dXNlcjpwYXNz', {
+      new Request('https://jmap.example.com/jmap/ws?basic=dXNlcjpwYXNz', {
         headers: {
           Upgrade: 'websocket',
           Connection: 'Upgrade',
           Origin: 'https://attacker.example',
         },
       }),
+      CUSTOM_CONFIG,
     );
     const allowed = await worker.fetch(
-      new Request('https://jmap.byk.im/jmap/ws?basic=dXNlcjpwYXNz', {
+      new Request('https://jmap.example.com/jmap/ws?basic=dXNlcjpwYXNz', {
         headers: {
           Upgrade: 'websocket',
           Connection: 'Upgrade',
-          Origin: 'https://webmail.byk.im',
+          Origin: 'https://webmail.example.com',
         },
       }),
+      CUSTOM_CONFIG,
     );
 
     expect(missing.status).toBe(403);
@@ -448,25 +473,25 @@ describe('jmap-bridge HTTP CORS preflight', () => {
     vi.unstubAllGlobals();
   });
 
-  it('allows only the paired webmail.byk.im origin on the BYK bridge', async () => {
-    const allowed = await worker.fetch(new Request('https://jmap.byk.im/jmap/', {
+  it('allows only the paired webmail origin on a self-hosted bridge', async () => {
+    const allowed = await worker.fetch(new Request('https://jmap.example.com/jmap/', {
       method: 'OPTIONS',
       headers: {
-        Origin: 'https://webmail.byk.im',
+        Origin: 'https://webmail.example.com',
         'Access-Control-Request-Method': 'POST',
       },
-    }));
-    const rejected = await worker.fetch(new Request('https://jmap.byk.im/jmap/', {
+    }), CUSTOM_CONFIG);
+    const rejected = await worker.fetch(new Request('https://jmap.example.com/jmap/', {
       method: 'OPTIONS',
       headers: {
         Origin: 'https://webmail.thundermail.com',
         'Access-Control-Request-Method': 'POST',
       },
-    }));
+    }), CUSTOM_CONFIG);
 
     expect(allowed.status).toBe(204);
     expect(allowed.headers.get('access-control-allow-origin'))
-      .toBe('https://webmail.byk.im');
+      .toBe('https://webmail.example.com');
     expect(rejected.status).toBe(403);
     expect(rejected.headers.get('access-control-allow-origin')).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -569,28 +594,28 @@ describe('jmap-bridge HTTP proxy forwarding', () => {
     vi.unstubAllGlobals();
   });
 
-  it('rewrites production session URLs to the BYK bridge', async () => {
+  it('rewrites session URLs to a self-hosted bridge', async () => {
     const body = STAGE_SESSION_BODY.replaceAll(
       'mail.stage-thundermail.com',
-      'mail.thundermail.com',
+      'mail.example.com',
     );
     fetchMock.mockResolvedValueOnce(new Response(body, {
       status: 200,
       headers: { 'content-type': 'application/json' },
     }));
 
-    const response = await worker.fetch(new Request('https://jmap.byk.im/jmap/session', {
+    const response = await worker.fetch(new Request('https://jmap.example.com/jmap/session', {
       headers: {
         Authorization: 'Basic dXNlcjpwYXNz',
-        Origin: 'https://webmail.byk.im',
+        Origin: 'https://webmail.example.com',
       },
-    }));
+    }), CUSTOM_CONFIG);
     const session = await response.json();
 
-    expect(response.headers.get('access-control-allow-origin')).toBe('https://webmail.byk.im');
-    expect(session.apiUrl).toBe('https://jmap.byk.im/jmap/');
+    expect(response.headers.get('access-control-allow-origin')).toBe('https://webmail.example.com');
+    expect(session.apiUrl).toBe('https://jmap.example.com/jmap/');
     expect(session.capabilities['urn:ietf:params:jmap:websocket'].url)
-      .toBe('wss://jmap.byk.im/jmap/ws');
+      .toBe('wss://jmap.example.com/jmap/ws');
   });
 
   it('forwards /jmap/ POSTs to upstream and strips CF + cookie headers', async () => {
