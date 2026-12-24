@@ -350,7 +350,7 @@ function useActivityControl(run: () => void) {
 .store-error-toast__history-message { flex: 1; overflow-wrap: anywhere; }
 
 @media (max-width: 639px) {
-  .store-error-toast { bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .store-error-toast { bottom: calc(66px + env(safe-area-inset-bottom) + var(--toast-lift, 0px)); }
 }
 @media (pointer: coarse) {
   :is(.store-error-toast__action, .store-error-toast__dismiss, .store-error-toast__activity-trigger) { min-height: 44px; }
