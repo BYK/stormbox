@@ -2,6 +2,7 @@ import {
   computed,
   onScopeDispose,
   reactive,
+  shallowRef,
   watch,
 } from 'vue';
 import type { ComputedRef, Ref } from 'vue';
@@ -16,7 +17,9 @@ import {
   hasMatchingRasterSignature,
   MAX_RASTER_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
+  opensPdfInApp,
   sanitizeAttachmentFilename,
+  savableBlob,
   shouldSuppressResolvedCidPart,
 } from '../utils/attachment-presentation';
 import { decodeTlsReport, MAX_TLS_REPORT_BYTES } from '../utils/tls-report';
@@ -43,6 +46,12 @@ export interface MessageAttachmentRow {
   showPreview: boolean;
   previewUnavailable: boolean;
   autoPreviewAttempted: boolean;
+}
+
+/** A PDF shown inside the app, for browsers that cannot use the viewer tab. */
+export interface OpenPdf {
+  blob: Blob;
+  name: string;
 }
 
 interface MessageAttachmentDependencies {
@@ -85,6 +94,7 @@ export function useMessageAttachments(
 ) {
   const getRepository = dependencies.getRepository ?? getRepositoryAsync;
   const states = reactive(new Map<string, MessageAttachmentRow>());
+  const openedPdf = shallowRef<OpenPdf | null>(null);
   const controllers = new Set<AbortController>();
   const downloadUrls = new Set<string>();
   const downloadUrlTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -132,6 +142,7 @@ export function useMessageAttachments(
     stopOperations();
     cleanupPreviewUrls();
     states.clear();
+    openedPdf.value = null;
   }
 
   function syncStates(): void {
@@ -388,7 +399,31 @@ export function useMessageAttachments(
     });
   }
 
-  async function openPdf(state: MessageAttachmentRow): Promise<void> {
+  /** The PDF viewers need the type that `isPdfPart` recognised, not the declared one. */
+  function asPdf(blob: Blob): Blob {
+    return blob.type === 'application/pdf' ? blob : blob.slice(0, blob.size, 'application/pdf');
+  }
+
+  async function openPdfInApp(state: MessageAttachmentRow): Promise<void> {
+    if (state.pending != null) return;
+    try {
+      const result = await downloadPart(state, 'preview');
+      if (!result || 'error' in result) return;
+      if (!isCurrent(result.context) || states.get(state.key) !== state) return;
+      openedPdf.value = {
+        blob: asPdf(result.blob),
+        name: sanitizeAttachmentFilename(state.part.name),
+      };
+    } finally {
+      finishOperation(state, 'preview');
+    }
+  }
+
+  function closePdf(): void {
+    openedPdf.value = null;
+  }
+
+  async function openPdfTab(state: MessageAttachmentRow): Promise<void> {
     if (state.pending != null) return;
     const channel = new BroadcastChannel(
       `${PDF_VIEWER_CHANNEL_PREFIX}${state.pdfViewerToken}`,
@@ -424,7 +459,7 @@ export function useMessageAttachments(
       }
       channel.postMessage({
         type: 'pdf',
-        blob: result.blob,
+        blob: asPdf(result.blob),
         name: sanitizeAttachmentFilename(state.part.name),
       });
       if (states.get(state.key) === state) {
@@ -449,7 +484,7 @@ export function useMessageAttachments(
     } else if (state.previewKind === 'text-on-demand') {
       await loadTextPreview(state);
     } else if (state.previewKind === 'pdf-browser') {
-      await openPdf(state);
+      await (opensPdfInApp() ? openPdfInApp(state) : openPdfTab(state));
     } else if (state.previewKind === 'tls-report-auto') {
       await loadTlsReport(state);
     }
@@ -464,11 +499,12 @@ export function useMessageAttachments(
       const { blob, context } = result;
       if (!isCurrent(context) || typeof document === 'undefined') return;
 
-      const url = URL.createObjectURL(blob);
+      const name = sanitizeAttachmentFilename(state.part.name);
+      const url = URL.createObjectURL(savableBlob(blob, name));
       downloadUrls.add(url);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = sanitizeAttachmentFilename(state.part.name);
+      anchor.download = name;
       anchor.hidden = true;
       document.body.appendChild(anchor);
       try {
@@ -557,6 +593,8 @@ export function useMessageAttachments(
 
   return {
     rows,
+    openedPdf,
+    closePdf,
     preview,
     download,
     retry,

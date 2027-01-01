@@ -16,6 +16,7 @@ import {
 import type { MessageAttachmentRow } from '../composables/useMessageAttachments';
 import {
   formatAttachmentSize,
+  opensPdfInApp,
   sanitizeAttachmentFilename,
 } from '../utils/attachment-presentation';
 import AppIconButton from './AppIconButton.vue';
@@ -25,6 +26,7 @@ const props = defineProps<{
   rows: MessageAttachmentRow[];
 }>();
 
+const pdfInApp = opensPdfInApp();
 const listId = `attachment-list-${useId()}`;
 const barEl = ref<HTMLElement | null>(null);
 const headingEl = ref<HTMLElement | null>(null);
@@ -127,7 +129,9 @@ function pendingLabel(row: MessageAttachmentRow): string {
 }
 
 function previewLabel(row: MessageAttachmentRow): string {
-  if (row.previewKind === 'pdf-browser') return `Open PDF ${filename(row)} in a new tab`;
+  if (row.previewKind === 'pdf-browser') {
+    return `Open PDF ${filename(row)}${pdfInApp ? '' : ' in a new tab'}`;
+  }
   return `${row.showPreview ? 'Hide' : 'Show'} preview of ${filename(row)}`;
 }
 
@@ -227,8 +231,26 @@ function retryLabel(row: MessageAttachmentRow): string {
           </span>
         </div>
         <div class="message-attachment-row__actions">
+          <AppIconButton
+            v-if="row.previewKind === 'pdf-browser' && pdfInApp"
+            class="message-attachment-row__preview-action"
+            :disabled="row.pending !== null || !row.part.blob_id"
+            :title="previewLabel(row)"
+            :aria-label="previewLabel(row)"
+            @click="emit('preview', row.key)"
+          >
+            <LoaderCircle
+              v-if="row.pending === 'preview'"
+              class="message-attachment-row__spinner"
+              :size="16"
+              :stroke-width="1.75"
+              aria-hidden="true"
+            />
+            <Eye v-else :size="16" :stroke-width="1.75" aria-hidden="true" />
+            <span>Open PDF</span>
+          </AppIconButton>
           <a
-            v-if="row.previewKind === 'pdf-browser'"
+            v-else-if="row.previewKind === 'pdf-browser'"
             class="message-attachment-row__pdf-link"
             :class="{ 'message-attachment-row__pdf-link--disabled': row.pending !== null || !row.part.blob_id }"
             :href="pdfViewerHref(row)"

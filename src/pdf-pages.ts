@@ -4,6 +4,7 @@ import {
   type PDFDocumentProxy,
   type PDFPageProxy,
 } from 'pdfjs-dist/legacy/build/pdf.min.mjs';
+import './pdf-pages.css';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 
 /** Extra resolution, so text stays readable after a pinch zoom. */
@@ -19,8 +20,9 @@ GlobalWorkerOptions.workerSrc = workerUrl;
  * Draw every page of a PDF into `container`, each as it nears the viewport.
  * Pages are canvases only: no links, forms, or document scripts. Resolves
  * once the first page is on screen, and rejects if the file cannot be read.
+ * The returned function stops drawing and frees the file.
  */
-export async function showPdfPages(container: HTMLElement, blob: Blob): Promise<void> {
+export async function showPdfPages(container: HTMLElement, blob: Blob): Promise<() => void> {
   const document = await getDocument({
     data: new Uint8Array(await blob.arrayBuffer()),
     cMapUrl: `${__PDFJS_ASSETS__}cmaps/`,
@@ -45,6 +47,11 @@ export async function showPdfPages(container: HTMLElement, blob: Blob): Promise<
     }
   }, { rootMargin: RENDER_MARGIN });
   for (const page of pages) observer.observe(page.element);
+  return () => {
+    observer.disconnect();
+    for (const page of pages) page.hide();
+    void document.loadingTask.destroy();
+  };
 }
 
 function createPage(document: PDFDocumentProxy, number: number, firstPage: PDFPageProxy) {
