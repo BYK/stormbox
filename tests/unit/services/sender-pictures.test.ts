@@ -3,9 +3,9 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const relay = vi.hoisted(() => ({ senderPicture: vi.fn(), pair: vi.fn(), enabled: true }));
+const relay = vi.hoisted(() => ({ senderPicture: vi.fn(), enabled: true }));
 vi.mock('../../../src/sync/backends/imap/attention-relay', () => ({
-  AttentionRelay: class { senderPicture = relay.senderPicture; pair = relay.pair; },
+  AttentionRelay: class { senderPicture = relay.senderPicture; },
 }));
 vi.mock('../../../src/services/browser-session', () => ({ browserSessionEnabled: () => relay.enabled }));
 
@@ -45,7 +45,6 @@ beforeEach(() => {
     delete: async () => { entries = new Map(); return true; },
   });
   relay.enabled = true;
-  relay.pair.mockReset().mockResolvedValue(undefined);
   relay.senderPicture.mockReset().mockResolvedValue(picture());
 });
 
@@ -96,12 +95,6 @@ describe('sender pictures', () => {
     time += 15 * DAY;
     relay.senderPicture.mockRejectedValue(failure(503));
     expect(await resolved(ANN)).toMatch(/^blob:/);
-  });
-
-  it('pairs an expired relay session and repeats the lookup', async () => {
-    relay.senderPicture.mockRejectedValueOnce(failure(401));
-    expect(await resolved(ANN)).toMatch(/^blob:/);
-    expect(relay.pair).toHaveBeenCalledTimes(1);
   });
 
   it('pauses every lookup after a relay failure and stores no miss', async () => {

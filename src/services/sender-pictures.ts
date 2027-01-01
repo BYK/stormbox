@@ -78,11 +78,7 @@ async function resolvePicture(email: string, domain: string): Promise<void> {
 async function fetchPicture(hash: string, domain: string, started: number): Promise<Blob | null> {
   if (started !== session || Date.now() < pausedUntil) throw new Error('Sender picture lookups are paused.');
   try {
-    return await relay.senderPicture(hash, domain).catch(async (error) => {
-      if (error?.status !== 401) throw error;
-      await relay.pair();
-      return relay.senderPicture(hash, domain);
-    });
+    return await relay.senderPicture(hash, domain);
   } catch (error) {
     // A 503 concerns one sender's providers. Anything else affects every lookup.
     if ((error as { status?: number })?.status !== 503) pausedUntil = Date.now() + RETRY_DELAY;
