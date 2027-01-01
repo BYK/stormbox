@@ -1333,6 +1333,11 @@ body.spotlighting .folder-subs {
   display: block;
   height: calc(var(--compose-fab-size) + 24px);
 }
+/* The attachment bar stays put in that corner, so its actions end beside
+ * the button. */
+.shell:not(.shell--contacts) .message-view:not(.message-view--conversation, [data-inline-mail-reader] *) .message-attachment-bar {
+  padding-right: calc(var(--compose-fab-size) + 24px);
+}
 
 .shell__notice {
   grid-column: 1 / -1;
