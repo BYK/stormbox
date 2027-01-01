@@ -118,7 +118,7 @@ export const OIDC_ISSUER =
 export const OIDC_CLIENT_ID =
   import.meta.env.VITE_OIDC_CLIENT_ID || "thunderbird-stormbox-test";
 
-export function appPasswordOnlyFromEnv(value: string | undefined): boolean {
+export function flagFromEnv(value: string | undefined): boolean {
   return value === "1" || value?.toLowerCase() === "true";
 }
 
@@ -127,8 +127,17 @@ export function appPasswordOnlyFromEnv(value: string | undefined): boolean {
  * OIDC client can use app-password authentication without offering a
  * redirect flow that cannot complete.
  */
-export const APP_PASSWORD_ONLY = appPasswordOnlyFromEnv(
+export const APP_PASSWORD_ONLY = flagFromEnv(
   import.meta.env.VITE_APP_PASSWORD_ONLY,
+);
+
+/**
+ * Keep app-password sign-ins in an HttpOnly cookie issued by the JMAP
+ * bridge. The bridge at JMAP_SERVER_URL must be configured with this
+ * app's origin; see infra/jmap-bridge/README.md.
+ */
+export const BROWSER_SESSION = flagFromEnv(
+  import.meta.env.VITE_BROWSER_SESSION,
 );
 
 /**

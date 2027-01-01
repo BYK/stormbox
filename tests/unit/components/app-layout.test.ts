@@ -1820,6 +1820,50 @@ describe('App mail layout', () => {
     expect(wrapper.find('[aria-label="Resize folder list"]').exists()).toBe(true);
   });
 
+  it('offers the floating New Message button in Mail and the Smart Inbox, not in Contacts (R-10.14)', async () => {
+    const wrapper = mountApp();
+    await flushPromises();
+    const composeStore = useComposeStore();
+    const fab = () => wrapper.find<HTMLButtonElement>('button.compose-fab');
+
+    for (const label of ['Mail', 'Attention']) {
+      await wrapper.get(`.app-spaces [aria-label="${label}"]`).trigger('click');
+      await flushPromises();
+      expect(fab().isVisible(), label).toBe(true);
+
+      const open = composeStore.sessions.length;
+      await fab().trigger('click');
+      expect(composeStore.sessions).toHaveLength(open + 1);
+      expect(composeStore.isExpanded).toBe(true);
+      expect(fab().isVisible(), `${label} while composing`).toBe(false);
+
+      composeStore.minimize();
+      await nextTick();
+      expect(fab().isVisible()).toBe(true);
+      expect(fab().classes()).toContain('compose-fab--above-dock');
+    }
+
+    await wrapper.get('.app-spaces [aria-label="Contacts"]').trigger('click');
+    await flushPromises();
+    expect(fab().exists()).toBe(false);
+  });
+
+  it('hides the floating New Message button behind the phone folder drawer (R-10.14)', async () => {
+    setWindowWidth(390);
+    const wrapper = mountApp();
+    await flushPromises();
+    const fab = wrapper.get('button.compose-fab');
+    expect(fab.isVisible()).toBe(true);
+
+    await wrapper.get('[aria-label="Show folder list"]').trigger('click');
+    await nextTick();
+    expect(fab.isVisible()).toBe(false);
+
+    await wrapper.get('[aria-label="Hide folder list"]').trigger('click');
+    await nextTick();
+    expect(fab.isVisible()).toBe(true);
+  });
+
   it('collapses the address-book rail below 1024px while a contact detail is open (CT-1.3)', async () => {
     restoreContactListLayout = stubContactListLayout();
     repoContacts = [

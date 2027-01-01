@@ -19,6 +19,8 @@ import {
   sanitizeAttachmentFilename,
   shouldSuppressResolvedCidPart,
 } from '../utils/attachment-presentation';
+import { decodeTlsReport, MAX_TLS_REPORT_BYTES } from '../utils/tls-report';
+import type { TlsReport } from '../utils/tls-report';
 import { getRepositoryAsync } from './useRepository';
 
 type AttachmentOperation = 'preview' | 'download';
@@ -37,8 +39,9 @@ export interface MessageAttachmentRow {
   failedAction: AttachmentOperation | null;
   previewUrl: string | null;
   textPreview: { text: string; truncated: boolean } | null;
+  tlsReport: TlsReport | null;
   showPreview: boolean;
-  rasterUnavailable: boolean;
+  previewUnavailable: boolean;
   autoPreviewAttempted: boolean;
 }
 
@@ -153,8 +156,9 @@ export function useMessageAttachments(
         failedAction: null,
         previewUrl: null,
         textPreview: null,
+        tlsReport: null,
         showPreview: false,
-        rasterUnavailable: false,
+        previewUnavailable: false,
         autoPreviewAttempted: false,
       }) as MessageAttachmentRow);
     }
@@ -282,7 +286,7 @@ export function useMessageAttachments(
       if (!result) return;
       if ('error' in result) {
         if (result.error?.type === 'tooLarge') {
-          state.rasterUnavailable = true;
+          state.previewUnavailable = true;
           state.error = null;
           state.failedAction = null;
         }
@@ -295,7 +299,7 @@ export function useMessageAttachments(
       if (!isCurrent(context) || states.get(state.key) !== state) return;
       if (!valid || !decoded) {
         disposeState(state);
-        state.rasterUnavailable = true;
+        state.previewUnavailable = true;
         state.error = null;
         state.failedAction = null;
         return;
@@ -303,7 +307,7 @@ export function useMessageAttachments(
       if (typeof URL.createObjectURL !== 'function') {
         state.error = 'Preview is unavailable in this browser.';
         state.failedAction = null;
-        state.rasterUnavailable = true;
+        state.previewUnavailable = true;
         return;
       }
       const url = URL.createObjectURL(blob);
@@ -314,7 +318,7 @@ export function useMessageAttachments(
       disposeState(state);
       state.previewUrl = url;
       state.showPreview = true;
-      state.rasterUnavailable = false;
+      state.previewUnavailable = false;
     } finally {
       finishOperation(state, 'preview');
     }
@@ -344,6 +348,30 @@ export function useMessageAttachments(
       if (!isCurrent(context) || states.get(state.key) !== state) return;
       state.error = operationError(error, 'preview');
       state.failedAction = 'preview';
+    } finally {
+      finishOperation(state, 'preview');
+    }
+  }
+
+  async function loadTlsReport(state: MessageAttachmentRow): Promise<void> {
+    if (state.pending != null) return;
+    state.autoPreviewAttempted = true;
+    try {
+      const result = await downloadPart(state, 'preview', MAX_TLS_REPORT_BYTES);
+      if (!result) return;
+      if ('error' in result) {
+        if (result.error?.type === 'tooLarge') {
+          state.previewUnavailable = true;
+          state.error = null;
+          state.failedAction = null;
+        }
+        return;
+      }
+      const report = await decodeTlsReport(result.blob);
+      if (!isCurrent(result.context) || states.get(state.key) !== state) return;
+      state.tlsReport = report;
+      state.showPreview = report != null;
+      state.previewUnavailable = report == null;
     } finally {
       finishOperation(state, 'preview');
     }
@@ -411,8 +439,8 @@ export function useMessageAttachments(
 
   async function preview(key: string): Promise<void> {
     const state = states.get(key);
-    if (!state || state.rasterUnavailable) return;
-    if (state.previewUrl || state.textPreview) {
+    if (!state || state.previewUnavailable) return;
+    if (state.previewUrl || state.textPreview || state.tlsReport) {
       state.showPreview = !state.showPreview;
       return;
     }
@@ -422,6 +450,8 @@ export function useMessageAttachments(
       await loadTextPreview(state);
     } else if (state.previewKind === 'pdf-browser') {
       await openPdf(state);
+    } else if (state.previewKind === 'tls-report-auto') {
+      await loadTlsReport(state);
     }
   }
 
@@ -475,21 +505,22 @@ export function useMessageAttachments(
     if (!options.cidResolutionSettled.value) return;
     for (const state of rows.value) {
       if (run !== autoPreviewRun) return;
+      const isTlsReport = state.previewKind === 'tls-report-auto';
       if (
-        state.previewKind !== 'raster-auto'
-        || state.rasterUnavailable
+        !(isTlsReport || (state.previewKind === 'raster-auto' && !options.imapDownload?.value))
+        || state.previewUnavailable
         || state.autoPreviewAttempted
         || state.previewUrl
+        || state.tlsReport
         || !state.part.blob_id
       ) {
         continue;
       }
-      await loadRasterPreview(state);
+      await (isTlsReport ? loadTlsReport(state) : loadRasterPreview(state));
     }
   }
 
   function scheduleAutoPreviews(): void {
-    if (options.imapDownload?.value) return;
     const run = (autoPreviewRun += 1);
     queueMicrotask(() => {
       if (run === autoPreviewRun) void runAutoPreviews(run);

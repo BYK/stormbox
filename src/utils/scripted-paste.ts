@@ -12,6 +12,8 @@ export interface ScriptedPasteDetail {
   text?: string;
   /** Clipboard files; raster images inline, everything else attaches. */
   files?: File[];
+  /** Markdown editor only: puts back the text from before the first scripted paste. */
+  restore?: boolean;
 }
 
 export function dispatchScriptedPaste(target: EventTarget, detail: ScriptedPasteDetail): void {

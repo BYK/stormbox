@@ -8,9 +8,9 @@
   "observability": {
     "enabled": false
   },
-  "vars": {
-    "PUBLIC_ORIGIN": "https://webmail.byk.im"
-  },
+  // PUBLIC_ORIGIN differs per deployment. Set it with --var on the first
+  // deploy; later deploys keep it. See DEPLOYMENT.md.
+  "keep_vars": true,
   "durable_objects": {
     "bindings": [
       {

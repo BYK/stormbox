@@ -13,7 +13,7 @@ const EDITOR_SELECTOR = '.compose-dialog--expanded .rich-text-editor .editor';
 
 export const TOUR_EDITOR_TARGETS = {
   editor: EDITOR_SELECTOR,
-  link: `${EDITOR_SELECTOR} a[href]`,
+  link: `${EDITOR_SELECTOR} a[href], ${EDITOR_SELECTOR} .md-link`,
   image: `${EDITOR_SELECTOR} img`,
 } as const;
 
@@ -38,6 +38,28 @@ function tourEditor(): HTMLElement | null {
   if (typeof document === 'undefined') return null;
   const root = document.querySelector(EDITOR_SELECTOR);
   return root instanceof HTMLElement ? root : null;
+}
+
+/** The Markdown editor owns its DOM, so the demo writes to it through scripted pastes alone. */
+function isMarkdownEditor(root: HTMLElement): boolean {
+  return root.closest('.markdown-editor') !== null;
+}
+
+let markdownBlocks = 0;
+
+/** Starts a paragraph below what the demo wrote before. */
+function startMarkdownBlock(root: HTMLElement): void {
+  root.focus({ preventScroll: true });
+  if (markdownBlocks > 0) dispatchScriptedPaste(root, { text: '\n\n' });
+  markdownBlocks += 1;
+}
+
+function findText(root: HTMLElement, text: string): Text | null {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeValue?.includes(text)) return node as Text;
+  }
+  return null;
 }
 
 /** Stops any typing still in progress. */
@@ -101,6 +123,15 @@ export async function typeTourBody(text: string, perCharMs: number): Promise<Tex
   if (!root) return null;
   generation += 1;
   const myGeneration = generation;
+  if (isMarkdownEditor(root)) {
+    startMarkdownBlock(root);
+    for (const character of text) {
+      if (myGeneration !== generation || !root.isConnected) return null;
+      dispatchScriptedPaste(root, { text: character });
+      if (perCharMs > 0) await delay(perCharMs);
+    }
+    return myGeneration === generation ? findText(root, text) : null;
+  }
   const paragraph = freshParagraph(root);
   paragraph.querySelector('br')?.remove();
   const textNode = document.createTextNode('');
@@ -177,6 +208,11 @@ export async function pasteTourImage(): Promise<boolean> {
   if (!root) return false;
   const file = await renderTourImage();
   if (!file || !tourEditor()) return false;
+  if (isMarkdownEditor(root)) {
+    startMarkdownBlock(root);
+    dispatchScriptedPaste(root, { files: [file] });
+    return true;
+  }
   const paragraph = freshParagraph(root);
   root.focus({ preventScroll: true });
   placeCaret(paragraph, 0);
@@ -192,7 +228,12 @@ export async function resetTourEditor(): Promise<void> {
   const reused = reusedBlock;
   addedBlocks = [];
   reusedBlock = null;
+  markdownBlocks = 0;
   if (!root) return;
+  if (isMarkdownEditor(root)) {
+    dispatchScriptedPaste(root, { restore: true });
+    return;
+  }
   for (const block of blocks) {
     if (root.contains(block)) block.remove();
   }

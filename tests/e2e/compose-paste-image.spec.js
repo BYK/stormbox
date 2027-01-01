@@ -87,8 +87,7 @@ async function getInlineImageEmail(jmap, emailId) {
   return pickResponse(payload, 'Email/get')?.list?.[0] ?? null;
 }
 
-// Squire detects an image-only clipboard, fires 'pasteImage', and the
-// compose component inlines it as a data: URL.
+// The editor inlines an image-only clipboard as a data: URL.
 function pasteImageIntoEditor(editor, base64) {
   return pasteFilesIntoEditor(editor, [{ base64, name: 'paste.png', type: 'image/png' }]);
 }
@@ -101,8 +100,7 @@ async function pasteGeneratedImage(editor, width, height) {
 }
 
 // Wait until the editor image has decoded and rendered at full size, so
-// Squire's resize handles are placed over its final box before we click
-// or drag (a not-yet-decoded image leaves the handles mispositioned).
+// the resize handle is on its final corner before it is measured or dragged.
 async function waitForRenderedEditorImage(page, minWidth) {
   await expect.poll(
     async () => page.evaluate(() => {
@@ -235,7 +233,7 @@ test.describe('Compose paste image e2e', () => {
     }
   });
 
-  test('Pasted image shows Squire resize handles positioned over it', async ({ sharedPage: page }, testInfo) => {
+  test('Pasted image shows its resize handle on the image corner', async ({ sharedPage: page }, testInfo) => {
     try {
       await page.keyboard.press('c');
       await expect(page.locator('.compose-dialog')).toBeVisible({ timeout: 10_000 });
@@ -248,38 +246,14 @@ test.describe('Compose paste image e2e', () => {
       const img = editor.locator('img').first();
       await expect(img).toBeVisible({ timeout: 10_000 });
       await waitForRenderedEditorImage(page, 120);
+      await img.hover();
 
-      // Clicking the image invokes Squire's built-in object resizer, which
-      // appends a handle container to the editor root.
-      await img.click();
-
-      const handles = page.locator('.compose-dialog .squire-resize-handle');
-      await expect.poll(
-        async () => handles.count(),
-        { timeout: 10_000, message: 'Squire should render resize handles on the selected image' },
-      ).toBeGreaterThan(0);
-
-      // The handle container must sit over the image. The bug this guards
-      // against was a static editor root anchoring the absolutely
-      // positioned container to the fixed dialog overlay instead.
-      const placement = await page.evaluate(() => {
-        const image = document.querySelector('.compose-dialog .editor img');
-        const box = document.querySelector('.compose-dialog .squire-image-resize-container');
-        if (!image || !box) return null;
-        const a = image.getBoundingClientRect();
-        const b = box.getBoundingClientRect();
-        return {
-          dTop: Math.abs(a.top - b.top),
-          dLeft: Math.abs(a.left - b.left),
-          dWidth: Math.abs(a.width - b.width),
-          dHeight: Math.abs(a.height - b.height),
-        };
-      });
-      expect(placement, 'resize container should exist over the image').not.toBeNull();
-      expect(placement.dTop).toBeLessThan(4);
-      expect(placement.dLeft).toBeLessThan(4);
-      expect(placement.dWidth).toBeLessThan(4);
-      expect(placement.dHeight).toBeLessThan(4);
+      const handle = page.locator('.compose-dialog .md-embed-image__resize');
+      await expect(handle).toHaveCSS('opacity', '1');
+      const imageBox = await img.boundingBox();
+      const handleBox = await handle.boundingBox();
+      expect(Math.abs(imageBox.x + imageBox.width - handleBox.x - handleBox.width)).toBeLessThan(4);
+      expect(Math.abs(imageBox.y + imageBox.height - handleBox.y - handleBox.height)).toBeLessThan(4);
     } finally {
       await attachConsoleTail(testInfo, consoleLinesFor(page));
     }
@@ -298,20 +272,11 @@ test.describe('Compose paste image e2e', () => {
       const img = editor.locator('img').first();
       await expect(img).toBeVisible({ timeout: 10_000 });
       await waitForRenderedEditorImage(page, 350);
-      await img.click();
 
-      const handles = page.locator('.compose-dialog .squire-resize-handle');
-      await expect.poll(
-        async () => handles.count(),
-        { timeout: 10_000, message: 'image should be selected with its resize handles' },
-      ).toBe(8);
-
-      const seHandle = page.locator('.compose-dialog .squire-resize-handle-se');
+      const handle = page.locator('.compose-dialog .md-embed-image__resize');
       const beforeWidth = Math.round((await img.boundingBox()).width);
-      // Hover the handle so the press lands on the 8px target; a cached
-      // boundingBox can miss it and start a text-selection drag instead.
-      await seHandle.hover();
-      const hb = await seHandle.boundingBox();
+      await handle.hover();
+      const hb = await handle.boundingBox();
       const cx = hb.x + hb.width / 2;
       const cy = hb.y + hb.height / 2;
 

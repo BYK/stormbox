@@ -303,6 +303,7 @@ html.dark {
    same treatment via --bolt-filled-fg (assets/bolt-theme.css). */
 html.dark .base.primary.filled:not(:disabled),
 html.dark .app-toggle-button.is-active,
+html.dark .compose-fab,
 html.dark .msg-list__filter.is-active,
 html.dark .msg-list__bulk-action--whitelist,
 html.dark .msg-list__bulk-action--whitelist:hover,

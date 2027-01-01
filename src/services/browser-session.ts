@@ -1,14 +1,18 @@
-const BRIDGE_ORIGIN = 'https://jmap.byk.im';
-const WEBMAIL_ORIGIN = 'https://webmail.byk.im';
+import { BROWSER_SESSION, JMAP_SERVER_URL } from '../defines';
+
 const SESSION_PATH = '/jmap/browser-session';
 const RELAY_ASSERTION_PATH = '/jmap/relay-session';
 const RELAY_COOKIE_PATH = '/api/imap/v1/session';
-const SESSION_STATE_KEY = 'stormbox.bykBrowserSession';
+const SESSION_STATE_KEY = 'stormbox.browserSession';
 
 type BrowserSessionState = 'remembered' | 'signed-out' | 'logout-pending';
 
-export function browserSessionEnabled(serverUrl: string, appOrigin = globalThis.location?.origin): boolean {
-  return appOrigin === WEBMAIL_ORIGIN && serverUrl.replace(/\/$/, '') === BRIDGE_ORIGIN;
+export function browserSessionEnabled(serverUrl: string): boolean {
+  return BROWSER_SESSION && new URL(serverUrl).protocol === 'https:';
+}
+
+function bridgeUrl(path: string): string {
+  return new URL(path, JMAP_SERVER_URL).href;
 }
 
 export function browserSessionState(): BrowserSessionState | null {
@@ -33,7 +37,7 @@ export function expireBrowserSession(): void {
 }
 
 export async function browserRelayAssertion(fetcher: typeof fetch): Promise<string> {
-  const response = await fetcher(`${BRIDGE_ORIGIN}${RELAY_ASSERTION_PATH}`, {
+  const response = await fetcher(bridgeUrl(RELAY_ASSERTION_PATH), {
     method: 'POST',
     credentials: 'include',
     redirect: 'error',
@@ -66,7 +70,7 @@ export async function createBrowserSession(username: string, password: string): 
   const bytes = new TextEncoder().encode(`${username}:${password}`);
   const basic = btoa(String.fromCharCode(...bytes));
   await clearRelayCookie();
-  const response = await fetch(`${BRIDGE_ORIGIN}${SESSION_PATH}`, {
+  const response = await fetch(bridgeUrl(SESSION_PATH), {
     method: 'POST',
     headers: { Authorization: `Basic ${basic}` },
     credentials: 'include',
@@ -84,7 +88,7 @@ export async function clearBrowserSession(): Promise<void> {
   try {
     const [relayCleared, response] = await Promise.all([
       clearRelayCookie(),
-      fetch(`${BRIDGE_ORIGIN}${SESSION_PATH}`, {
+      fetch(bridgeUrl(SESSION_PATH), {
         method: 'DELETE',
         credentials: 'include',
         redirect: 'error',

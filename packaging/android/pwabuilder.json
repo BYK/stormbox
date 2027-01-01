@@ -6,18 +6,18 @@
   "display": "standalone",
   "enableNotifications": true,
   "fallbackType": "customtabs",
-  "host": "webmail.byk.im",
-  "iconUrl": "https://webmail.byk.im/icon-512.png",
+  "host": "%APP_HOST%",
+  "iconUrl": "%APP_ORIGIN%/icon-512.png",
   "includeSourceCode": true,
   "launcherName": "Stormbox",
   "name": "Stormbox",
   "navigationColor": "#FFFFFF",
   "orientation": "default",
-  "packageId": "im.byk.stormbox",
+  "packageId": "%ANDROID_PACKAGE_ID%",
   "signingMode": "none",
   "splashScreenFadeOutDuration": 300,
   "startUrl": "/?view=attention",
   "themeColor": "#FFFFFF",
-  "webManifestUrl": "https://webmail.byk.im/site.webmanifest",
-  "pwaUrl": "https://webmail.byk.im/"
+  "webManifestUrl": "%APP_ORIGIN%/site.webmanifest",
+  "pwaUrl": "%APP_ORIGIN%/"
 }

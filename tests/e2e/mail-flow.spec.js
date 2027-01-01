@@ -417,13 +417,7 @@ test.describe('Local stack mail flow e2e', () => {
 
     await page.getByRole('button', { name: /new message/i }).click();
     await expect(page.locator('.compose-dialog')).toBeVisible({ timeout: 5_000 });
-    const composeOk = await page.evaluate(() => {
-      const editor = document.querySelector('.compose-dialog .editor');
-      return !!editor && editor.isContentEditable;
-    });
-    if (!composeOk) {
-      throw new Error('Compose editor did not mount as contenteditable');
-    }
+    await expect(page.locator('.compose-dialog .editor[contenteditable="true"]')).toBeVisible();
     await page.screenshot({ path: `screenshots/${browserName}-04-compose-open.png`, fullPage: true });
     await discardCompose(page);
 

@@ -6,7 +6,7 @@
  *                                proxy with first-party CORS, plus
  *                                /jmap/ws WebSocket upgrade auth bridge
  *                                (credential-on-URL → Authorization)
- *   jmap.byk.im               → same bridge for the personal fork
+ *   BRIDGE_ORIGIN             → same bridge for a self-hosted deployment
  *
  * The two halves share the same Cloudflare account, the same trust
  * boundary, the same observability-off requirement (Authorization
@@ -33,15 +33,15 @@
  *   - Upstream authentication comes from the caller's Thundermail session.
  */
 
-import { classifyHost, selectRoute } from './routes';
+import { classifyHost, selectRoute, type CustomRouteConfig } from './routes';
 import { handleWebSocketUpgrade } from './ws';
 import { handleHttpProxy } from './http';
 import type { RelaySessionConfig } from './relay-session';
 
 export default {
-  async fetch(request: Request, env?: RelaySessionConfig & { BROWSER_SESSION_KEY?: string }): Promise<Response> {
+  async fetch(request: Request, env?: RelaySessionConfig & CustomRouteConfig & { BROWSER_SESSION_KEY?: string }): Promise<Response> {
     const url = new URL(request.url);
-    const route = selectRoute(request);
+    const route = selectRoute(request, env);
     if (!route) {
       return new Response('Unknown host', { status: 404 });
     }

@@ -1,4 +1,4 @@
-import { BYK_ROUTE, type Route } from './routes';
+import type { Route } from './routes';
 
 export const BROWSER_SESSION_PATH = '/jmap/browser-session';
 export const BROWSER_SESSION_HEADER = 'X-Stormbox-Session';
@@ -9,11 +9,11 @@ const COOKIE_ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Strict';
 const NONCE_BYTES = 12;
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
-const ADDITIONAL_DATA = ENCODER.encode('stormbox-byk-browser-session-v1');
+const ADDITIONAL_DATA = ENCODER.encode('stormbox-browser-session-v1');
 const BASIC_AUTH = /^Basic [A-Za-z0-9+/]{4,2040}={0,2}$/;
 
 export function allowsBrowserSession(route: Route, origin: string | null): boolean {
-  return route === BYK_ROUTE && origin === 'https://webmail.byk.im';
+  return origin !== null && origin === route.browserSessionOrigin;
 }
 
 async function importKey(secret: string | undefined): Promise<CryptoKey | null> {

@@ -4,8 +4,8 @@ A single Cloudflare Worker that fronts both halves of Stormbox's
 JMAP transport on `jmap.*.thundermail.com`: the HTTP proxy with
 first-party CORS and the `/jmap/ws` WebSocket auth bridge.
 
-The BYK fork additionally exposes the same bridge on `jmap.byk.im`,
-paired exclusively with the SPA at `webmail.byk.im`.
+The same Worker can also front a single self-hosted Stormbox. See
+[Self-hosted bridge](#self-hosted-bridge).
 
 ## Why it exists
 
@@ -76,13 +76,13 @@ grey-cloud DNS) stay completely untouched. The Worker owns CORS:
 | `Access-Control-Allow-Methods` (preflight) | `GET, HEAD, POST, OPTIONS` |
 | `Access-Control-Allow-Headers` (preflight) | `Authorization, Content-Type, Accept` |
 | `Access-Control-Max-Age` (preflight) | `3600` |
-| `Access-Control-Allow-Credentials` | `true` for `https://webmail.byk.im` on the BYK bridge |
+| `Access-Control-Allow-Credentials` | `true` for `WEBMAIL_ORIGIN` on a self-hosted bridge; absent otherwise |
 
 Allowlist per environment (defined in `routes.ts`):
 
 - **Stage**: `https://webmail.stage-thundermail.com`, `https://localhost:3000`, `http://localhost:3000`
 - **Prod**: `https://webmail.thundermail.com`, `https://alpha-app.thundermail.com` (strict, no dev origin)
-- **BYK**: `https://webmail.byk.im`. The app-password sign-in endpoint allows `POST` to issue a session cookie and `DELETE` to clear it. Credentialed JMAP requests send `X-Stormbox-Session: 1`, and WebSocket upgrades use the same cookie and exact origin.
+- **Self-hosted**: the `WEBMAIL_ORIGIN` variable only. The app-password sign-in endpoint allows `POST` to issue a session cookie and `DELETE` to clear it. Credentialed JMAP requests send `X-Stormbox-Session: 1`, and WebSocket upgrades use the same cookie and exact origin.
 
 Changing the allowlist only takes effect after `npm run deploy:production`
 republishes the Worker.
@@ -139,7 +139,6 @@ infra/jmap-bridge/
 | Command                       | What it does                                              | When to use            |
 |-------------------------------|-----------------------------------------------------------|------------------------|
 | `npm run deploy`              | Publish to `*.workers.dev` only. No production hostname.  | Local smoke testing.   |
-| `npm run deploy:byk`          | Publish the BYK fork to the `jmap.byk.im` custom domain. | Personal deployment. |
 | `npm run deploy:production`   | Publish under `[env.production]`, binding the two jmap.* custom domains. | Real production deploy.|
 
 The default `wrangler deploy` cannot accidentally claim a
@@ -165,6 +164,57 @@ CLOUDFLARE_API_TOKEN=<token> npm run deploy
 # Production (gated):
 CLOUDFLARE_API_TOKEN=<token> npm run deploy:production
 ```
+
+## Self-hosted bridge
+
+A self-hosted Stormbox can run its own copy of this Worker. Three
+variables set its one route:
+
+| Variable | Value |
+|---|---|
+| `BRIDGE_ORIGIN` | Public origin of the Worker. The hostname must start with `jmap.`. |
+| `WEBMAIL_ORIGIN` | Origin of the paired SPA. It is the only allowed browser origin. |
+| `UPSTREAM_ORIGIN` | Origin of the JMAP server. |
+
+Each value must be an exact `https` origin with no path or trailing
+slash. The route is off unless all three are valid.
+
+Put the settings in `wrangler.local.toml`, which Git ignores:
+
+```toml
+name = "my-jmap-bridge"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "jmap.example.com", custom_domain = true }]
+
+[vars]
+BRIDGE_ORIGIN = "https://jmap.example.com"
+WEBMAIL_ORIGIN = "https://webmail.example.com"
+UPSTREAM_ORIGIN = "https://mail.example.com"
+
+# Requests carry credentials. Keep request logging off.
+[observability]
+enabled = false
+```
+
+```bash
+npx wrangler deploy --config wrangler.local.toml
+openssl rand -base64 32 | npx wrangler secret put BROWSER_SESSION_KEY --config wrangler.local.toml
+```
+
+Build the SPA with `VITE_JMAP_SERVER_URL` set to the bridge origin,
+`VITE_APP_PASSWORD_ONLY=1` and `VITE_BROWSER_SESSION=1`. The bridge
+validates the app password against the JMAP server and encrypts it with
+`BROWSER_SESSION_KEY` in a host-only, HttpOnly cookie valid for 30 days.
+The cookie is `SameSite=Strict`, so the SPA and the bridge must share a
+registrable domain. Replacing the key signs out every browser.
+
+To authorize the [IMAP relay](../jmap-imap-worker/DEPLOYMENT.md) from the
+same sign-in, set two more secrets. `RELAY_OWNER_EMAIL` is the sign-in
+address allowed to use the relay. `RELAY_SESSION_KEY` is a random,
+base64-encoded 32-byte key shared with the relay Worker.
 
 ## Smoke test recipes
 

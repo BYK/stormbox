@@ -88,6 +88,15 @@ function toggleFollowSystemTheme(applied: 'dark' | 'light') {
   });
 }
 
+const composesInMarkdown = computed(() => settingsStore.get('composeEditor') === 'markdown');
+
+function toggleMarkdownComposer() {
+  const composeEditor = composesInMarkdown.value ? 'rich' : 'markdown';
+  void settingsStore.update({ composeEditor }).catch((error) => {
+    console.warn('[settings] composer update failed', error);
+  });
+}
+
 function onWindowKeydown(event: KeyboardEvent) {
   if (isComposingKeyEvent(event)) return;
   if (event.key === 'Escape') emit('close');
@@ -152,6 +161,24 @@ onBeforeUnmount(() => {
               <span class="settings-dialog__row-hint">{{ schemeHint }}</span>
             </div>
             <ShortcutSchemePicker labelled-by="settings-shortcuts-label" />
+          </div>
+
+          <div class="settings-dialog__row">
+            <div class="settings-dialog__row-text">
+              <span id="settings-markdown-label" class="settings-dialog__row-title">Write in Markdown</span>
+              <span class="settings-dialog__row-hint">Formatting appears as you type. Off gives a rich text editor with keyboard shortcuts.</span>
+            </div>
+            <button
+              type="button"
+              class="settings-dialog__switch"
+              role="switch"
+              :aria-checked="composesInMarkdown"
+              aria-labelledby="settings-markdown-label"
+              data-markdown-composer-toggle
+              @click="toggleMarkdownComposer"
+            >
+              <span class="settings-dialog__switch-knob" aria-hidden="true" />
+            </button>
           </div>
 
           <div class="settings-dialog__row">

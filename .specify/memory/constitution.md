@@ -141,7 +141,9 @@ outside that scope must not displace core read/send reliability.
 ## Technology Commitments
 
 - Frontend: Vue 3 + Pinia, Vite, TypeScript.
-- Editor: Squire for HTML compose; a plain-text body sent alongside.
+- Editor: CodeMirror 6 for Markdown compose, rendered to HTML with
+  mdast/micromark; Squire for signatures and optional rich-text compose;
+  a plain-text body sent alongside.
 - Mail protocol: JMAP for the MVP, initially against Stalwart.
 - Authentication: Keycloak OIDC for hosted/development flows; basic
   username/password for self-hosters.
@@ -185,7 +187,7 @@ architectural constraints. Feature specs, plans, and tasks must call
 out any conflict before implementation begins. Amendments require an
 update to this file with a brief reason.
 
-**Version**: 1.6.0 | **Ratified**: 2026-05-21 | **Last Amended**: 2026-08-30
+**Version**: 1.7.0 | **Ratified**: 2026-05-21 | **Last Amended**: 2026-12-23
 
 <!-- 1.2.0: Mutation Pipeline (IV) now requires every mail operation to
 support both single and batched messages, with the single action as the
@@ -203,4 +205,6 @@ instead of replacing the entire surface.
 1.6.0: Mutation Pipeline (IV) now permits ephemeral cancellable JMAP
 upload/download byte-transfer RPCs that create no durable mail object,
 while keeping every Email/set, draft replacement, send, and submission
-mutation on the outbox path. -->
+mutation on the outbox path.
+1.7.0: Technology Commitments name the Markdown compose editor, which
+replaces Squire as the default for message bodies. -->

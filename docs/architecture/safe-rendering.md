@@ -64,6 +64,9 @@ event handlers, `javascript:` URLs, frame-busting top-navigation).
 `editSafeDraftHtml` before editing, and identity signatures use the
 same bounded rich-text sanitizer. Reply/forward previews are built
 in `src/utils/compose-quote.ts` and seeded through the editor API.
+`MarkdownEditor.vue` sanitizes a draft with the same rich-text sanitizer
+before importing it, and again when it shows embedded HTML such as a
+signature or quoted message. Raw HTML typed as Markdown is escaped.
 Compose HTML does not use the received-message iframe because it
 must remain interactive, but it is sanitized at every external
 ingress.
@@ -86,6 +89,9 @@ to the UI.
 - PDF viewing opens a dedicated same-origin tab with no opener reference.
   The tab receives authenticated blob data over a one-use `BroadcastChannel`
   and embeds it in the browser's native PDF viewer.
+  Browsers that cannot embed a PDF, such as those on Android, get canvas
+  pages drawn by PDF.js in the same tab (`src/pdf-pages.ts`). Only page
+  canvases are rendered: no annotation layer, forms, or document scripts.
 - SVG, HTML, XML, archives, executables, and other unsafe types are
   download-only.
 

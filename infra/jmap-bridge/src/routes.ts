@@ -7,11 +7,11 @@
  *
  *   jmap.stage-thundermail.com     → handle HTTP /jmap/* + /.well-known/jmap and /jmap/ws
  *   jmap.thundermail.com           → handle HTTP /jmap/* + /.well-known/jmap and /jmap/ws
- *   jmap.byk.im                     → personal fork backed by Thundermail production
+ *   the host of BRIDGE_ORIGIN       → optional self-hosted deployment, set by Worker variables
  *
  * The Thunderbird-hosted SPA lives at `webmail.*.thundermail.com`
- * (plus the production-configured `alpha-app.thundermail.com`), while
- * the personal fork lives at `webmail.byk.im`. Because each SPA and its
+ * (plus the production-configured `alpha-app.thundermail.com`), and a
+ * self-hosted SPA lives at `WEBMAIL_ORIGIN`. Because each SPA and its
  * bridge are NOT same-origin, the HTTP half handles CORS itself:
  * preflights are answered directly, and `Access-Control-*` headers
  * are merged into every response. The allowlist per route is the
@@ -41,6 +41,21 @@ export interface Route {
    * behaviour for unrecognised origins).
    */
   allowedOrigins: ReadonlySet<string>;
+  /**
+   * The one origin that may exchange an app password for a session
+   * cookie. Absent on the Thunderbird-hosted routes, which use OIDC.
+   */
+  browserSessionOrigin?: string;
+}
+
+/** Worker variables that configure a self-hosted bridge. */
+export interface CustomRouteConfig {
+  /** Public origin of this Worker. Its hostname must start with `jmap.`. */
+  BRIDGE_ORIGIN?: string;
+  /** Origin of the SPA paired with this bridge. */
+  WEBMAIL_ORIGIN?: string;
+  /** Origin of the JMAP server behind this bridge. */
+  UPSTREAM_ORIGIN?: string;
 }
 
 const STAGE_DEV_ORIGINS = [
@@ -75,18 +90,28 @@ export const PROD_ROUTE: Route = {
   ]),
 };
 
+function isHttpsOrigin(value: string | undefined): value is string {
+  return value !== undefined && URL.canParse(value)
+    && new URL(value).protocol === 'https:' && new URL(value).origin === value;
+}
+
 /**
- * Personal fork deployment. It uses Thundermail production as the
- * upstream while keeping the browser-facing bridge and SPA inside the
- * byk.im zone.
+ * Route for a self-hosted deployment. Returns null unless all three
+ * variables are exact https origins, so a partial or mistyped
+ * configuration serves nothing.
  */
-export const BYK_ROUTE: Route = {
-  upstream: 'https://mail.thundermail.com',
-  stalwartOrigin: 'https://mail.thundermail.com',
-  httpBridgeOrigin: 'https://jmap.byk.im',
-  wsBridgeOrigin: 'wss://jmap.byk.im',
-  allowedOrigins: new Set(['https://webmail.byk.im']),
-};
+export function customRoute(config: CustomRouteConfig | undefined): Route | null {
+  const { BRIDGE_ORIGIN: bridge, WEBMAIL_ORIGIN: webmail, UPSTREAM_ORIGIN: upstream } = config ?? {};
+  if (!isHttpsOrigin(bridge) || !isHttpsOrigin(webmail) || !isHttpsOrigin(upstream)) return null;
+  return {
+    upstream,
+    stalwartOrigin: upstream,
+    httpBridgeOrigin: bridge,
+    wsBridgeOrigin: bridge.replace(/^https:/, 'wss:'),
+    allowedOrigins: new Set([webmail]),
+    browserSessionOrigin: webmail,
+  };
+}
 
 /**
  * Header that lets smoke tests against `*.workers.dev` pick the
@@ -96,11 +121,8 @@ export const BYK_ROUTE: Route = {
  */
 export const TEST_UPSTREAM_HEADER = 'x-jmap-bridge-test-upstream';
 
-export function selectRoute(request: Request): Route | null {
+export function selectRoute(request: Request, config?: CustomRouteConfig): Route | null {
   const host = new URL(request.url).hostname;
-  if (host === 'jmap.byk.im') {
-    return BYK_ROUTE;
-  }
   if (host === 'jmap.thundermail.com') {
     return PROD_ROUTE;
   }
@@ -111,7 +133,8 @@ export function selectRoute(request: Request): Route | null {
     const which = request.headers.get(TEST_UPSTREAM_HEADER)?.toLowerCase();
     return which === 'prod' ? PROD_ROUTE : STAGE_ROUTE;
   }
-  return null;
+  const custom = customRoute(config);
+  return custom && new URL(custom.httpBridgeOrigin).hostname === host ? custom : null;
 }
 
 export type HostKind = 'jmap' | 'workers-dev' | 'unknown';

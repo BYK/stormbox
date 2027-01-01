@@ -1,13 +1,13 @@
 {
   "name": "Stormbox",
-  "packageId": "BYK.Stormbox",
-  "url": "https://webmail.byk.im/?view=attention",
-  "startUrl": "https://webmail.byk.im/?view=attention",
+  "packageId": "%WINDOWS_PACKAGE_ID%",
+  "url": "%APP_ORIGIN%/?view=attention",
+  "startUrl": "%APP_ORIGIN%/?view=attention",
   "version": "1.0.0",
   "allowSigning": true,
   "publisher": {
-    "displayName": "BYK",
-    "commonName": "CN=BYK"
+    "displayName": "%WINDOWS_PUBLISHER_NAME%",
+    "commonName": "%WINDOWS_PUBLISHER_ID%"
   },
   "generateModernPackage": true,
   "classicPackage": {
@@ -16,7 +16,7 @@
   "edgeHtmlPackage": {
     "generate": false
   },
-  "manifestUrl": "https://webmail.byk.im/site.webmanifest",
+  "manifestUrl": "%APP_ORIGIN%/site.webmanifest",
   "manifest": {
     "id": "/",
     "name": "Stormbox",
@@ -27,19 +27,19 @@
     "background_color": "#ffffff",
     "icons": [
       {
-        "src": "https://webmail.byk.im/icon-192.png",
+        "src": "%APP_ORIGIN%/icon-192.png",
         "sizes": "192x192",
         "type": "image/png"
       },
       {
-        "src": "https://webmail.byk.im/icon-512.png",
+        "src": "%APP_ORIGIN%/icon-512.png",
         "sizes": "512x512",
         "type": "image/png"
       }
     ]
   },
   "images": {
-    "baseImage": "https://webmail.byk.im/icon-512.png",
+    "baseImage": "%APP_ORIGIN%/icon-512.png",
     "backgroundColor": "transparent",
     "padding": 0
   },

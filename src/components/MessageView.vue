@@ -79,6 +79,7 @@ import MessageReaderAvatar from './MessageReaderAvatar.vue';
 import MessageTagChip from './MessageTagChip.vue';
 import MessageTagStack from './MessageTagStack.vue';
 import TagPickerPopover, { type PopoverAnchor } from './TagPickerPopover.vue';
+import TlsReportPreview from './TlsReportPreview.vue';
 
 // Minimum logical width we lay HTML email out at before scaling down.
 // Reflowing typical marketing HTML below this gets visually messy
@@ -1248,6 +1249,13 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
         <p v-if="!bodyLoaded && imap?.preview" class="message-view__placeholder message-view__loading-preview">
           {{ imap.preview }}
         </p>
+        <template v-for="row in attachmentRows" :key="row.key">
+          <TlsReportPreview
+            v-if="row.showPreview && row.tlsReport"
+            :report="row.tlsReport"
+            @hide="previewAttachment(row.key)"
+          />
+        </template>
         <div
           v-if="iframeSrcDoc"
           ref="htmlShellRef"

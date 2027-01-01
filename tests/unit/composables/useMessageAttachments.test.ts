@@ -2,6 +2,7 @@
 
 import { flushPromises } from '@vue/test-utils';
 import {
+  computed,
   effectScope,
   nextTick,
   ref,
@@ -14,8 +15,10 @@ import {
   MAX_RASTER_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
 } from '../../../src/utils/attachment-presentation';
+import { MAX_TLS_REPORT_BYTES } from '../../../src/utils/tls-report';
 import { useMessageAttachments } from '../../../src/composables/useMessageAttachments';
 import { attachmentPart } from '../_fixtures/rows';
+import { googleTlsReport } from '../_fixtures/tls-reports';
 
 function part(overrides: Partial<BodyAttachmentRow> = {}): BodyAttachmentRow {
   return attachmentPart({ name: 'attachment.bin', ...overrides });
@@ -24,6 +27,7 @@ function part(overrides: Partial<BodyAttachmentRow> = {}): BodyAttachmentRow {
 function setup(
   attachment: BodyAttachmentRow,
   downloadAttachment: (...args: any[]) => Promise<Blob>,
+  imapDownload?: (part: string, options: any) => Promise<Blob>,
 ) {
   const messageId = ref<number | null>(1);
   const accountId = ref<number | null>(7);
@@ -39,6 +43,7 @@ function setup(
       attachments,
       resolvedCidPartIds,
       cidResolutionSettled,
+      imapDownload: computed(() => imapDownload),
     }, {
       getRepository: async () => ({ downloadAttachment } as any),
     });
@@ -108,7 +113,7 @@ describe('useMessageAttachments object URL lifecycle', () => {
       blobId: 'blob-1',
       maxBytes: MAX_RASTER_PREVIEW_BYTES,
     }));
-    expect(presentation.rows.value[0].rasterUnavailable).toBe(true);
+    expect(presentation.rows.value[0].previewUnavailable).toBe(true);
     expect(presentation.rows.value[0].error).toBeNull();
     expect(presentation.rows.value[0].failedAction).toBeNull();
     scope.stop();
@@ -315,9 +320,69 @@ describe('useMessageAttachments object URL lifecycle', () => {
     await flushPromises();
     await nextTick();
 
-    expect(presentation.rows.value[0].rasterUnavailable).toBe(true);
+    expect(presentation.rows.value[0].previewUnavailable).toBe(true);
     expect(presentation.rows.value[0].previewUrl).toBeNull();
     expect(createUrl).not.toHaveBeenCalled();
+    scope.stop();
+  });
+});
+
+describe('useMessageAttachments TLS reports', () => {
+  const reportPart = part({
+    name: 'google.com!example.com!1797897600!1797983999!001.json',
+    mime_type: 'application/tlsrpt+json',
+    size: null,
+  });
+  const reportBlob = () => new Blob([JSON.stringify(googleTlsReport)]);
+
+  it('loads a report without a request and toggles it without a second download', async () => {
+    const downloadAttachment = vi.fn(async () => reportBlob());
+    const { scope, presentation } = setup(reportPart, downloadAttachment);
+    await vi.waitFor(() => expect(presentation.rows.value[0].showPreview).toBe(true));
+
+    const [row] = presentation.rows.value;
+    expect(row.tlsReport?.organization).toBe('Google Inc.');
+    expect(downloadAttachment).toHaveBeenCalledWith(7, expect.objectContaining({
+      maxBytes: MAX_TLS_REPORT_BYTES,
+    }));
+
+    await presentation.preview(row.key);
+    expect(row.showPreview).toBe(false);
+    await presentation.preview(row.key);
+    expect(row.showPreview).toBe(true);
+    expect(downloadAttachment).toHaveBeenCalledOnce();
+    scope.stop();
+  });
+
+  it('loads reports over IMAP but leaves IMAP images on demand', async () => {
+    const imapDownload = vi.fn(async () => reportBlob());
+    const { scope, attachments, presentation } = setup(reportPart, vi.fn(), imapDownload);
+    attachments.value = [
+      part({ part_id: 'image', blob_id: 'image', mime_type: 'image/png' }),
+      reportPart,
+    ];
+    await vi.waitFor(() => expect(presentation.rows.value[1].tlsReport).not.toBeNull());
+    expect(imapDownload).toHaveBeenCalledOnce();
+    expect(imapDownload).toHaveBeenCalledWith('blob-1', expect.anything());
+    scope.stop();
+  });
+
+  it('downgrades an invalid report to download-only', async () => {
+    const { scope, presentation } = setup(reportPart, async () => new Blob(['{}']));
+    await vi.waitFor(() => expect(presentation.rows.value[0].previewUnavailable).toBe(true));
+    expect(presentation.rows.value[0].showPreview).toBe(false);
+    expect(presentation.rows.value[0].error).toBeNull();
+    scope.stop();
+  });
+
+  it('offers a retry after a failed download', async () => {
+    const downloadAttachment = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(reportBlob());
+    const { scope, presentation } = setup(reportPart, downloadAttachment);
+    await vi.waitFor(() => expect(presentation.rows.value[0].failedAction).toBe('preview'));
+    await presentation.retry(presentation.rows.value[0].key);
+    expect(presentation.rows.value[0].tlsReport).not.toBeNull();
     scope.stop();
   });
 });

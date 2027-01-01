@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   accountsUrlForHostname,
-  appPasswordOnlyFromEnv,
+  flagFromEnv,
   appointmentUrlForHostname,
   defaultJmapServerUrl,
   defaultJmapWsProxyUrl,
@@ -14,13 +14,13 @@ import {
   staffAppUrlForHostname,
 } from '../../src/defines';
 
-describe('appPasswordOnlyFromEnv', () => {
+describe('flagFromEnv', () => {
   it('accepts explicit true values only', () => {
-    expect(appPasswordOnlyFromEnv('1')).toBe(true);
-    expect(appPasswordOnlyFromEnv('true')).toBe(true);
-    expect(appPasswordOnlyFromEnv('TRUE')).toBe(true);
-    expect(appPasswordOnlyFromEnv('0')).toBe(false);
-    expect(appPasswordOnlyFromEnv(undefined)).toBe(false);
+    expect(flagFromEnv('1')).toBe(true);
+    expect(flagFromEnv('true')).toBe(true);
+    expect(flagFromEnv('TRUE')).toBe(true);
+    expect(flagFromEnv('0')).toBe(false);
+    expect(flagFromEnv(undefined)).toBe(false);
   });
 });
 
