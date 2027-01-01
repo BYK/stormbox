@@ -58,6 +58,7 @@
     "micromark-extension-gfm-task-list-item": "2.1.0",
     "oidc-spa": "10.2.3",
     "onnxruntime-web": "1.26.0-dev.20260416-b7804b056c",
+    "pdfjs-dist": "6.5.438",
     "pinia": "3.0.4",
     "squire-rte": "2.4.6",
     "vue": "3.5.35",

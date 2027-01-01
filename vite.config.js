@@ -7,6 +7,7 @@ import basicSsl from "@vitejs/plugin-basic-ssl";
 import { APP_TITLE } from "./src/app-config.js";
 import { precacheBuild } from "./src/pwa/precache-build.mjs";
 import { assetLinksPlugin } from "./scripts/packaging.mjs";
+import { pdfjsAssetsPlugin } from "./scripts/pdfjs-assets.mjs";
 import {
   jmapWsDevProxyPlugin,
   keycloakDevProxy,
@@ -60,6 +61,7 @@ export default defineConfig({
     vue(),
     precacheBuild(),
     assetLinksPlugin(),
+    pdfjsAssetsPlugin(),
     ...(devHttps ? [basicSsl()] : []),
     ...(localStack ? [jmapWsDevProxyPlugin()] : []),
   ],

@@ -28,3 +28,6 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
   readonly url: string;
 }
+
+/** Base URL of the PDF.js data files, from scripts/pdfjs-assets.mjs. */
+declare const __PDFJS_ASSETS__: string;

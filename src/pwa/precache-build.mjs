@@ -41,7 +41,7 @@ export function precacheBuild() {
         for (const path of output) {
           const entry = bundle[path];
           hash.update(path).update(entry.type === 'chunk' ? entry.code : entry.source);
-          if (/^assets\/(?:triage-model-worker|ort-wasm-simd-threaded|transformers\.web)[.-]/.test(path)) {
+          if (/^assets\/(?:triage-model-worker|ort-wasm-simd-threaded|transformers\.web|pdf-pages|pdf\.worker)[.-]/.test(path)) {
             optionalFiles.push(path);
           } else {
             files.push(path);
