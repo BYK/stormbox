@@ -386,3 +386,30 @@ describe('useMessageAttachments TLS reports', () => {
     scope.stop();
   });
 });
+
+describe('useMessageAttachments PDFs on Android (AT-1.7)', () => {
+  const pdf = part({ name: 'scan.pdf', mime_type: 'application/octet-stream' });
+
+  it('opens a PDF inside the app, without the viewer tab', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Android 16; Mobile) Firefox/150.0' });
+    vi.stubGlobal('BroadcastChannel', vi.fn());
+    const { scope, messageId, presentation } = setup(pdf, async () =>
+      new Blob(['%PDF-'], { type: 'application/octet-stream' }));
+    const { key } = presentation.rows.value[0];
+
+    await presentation.preview(key);
+    expect(presentation.openedPdf.value).toMatchObject({ name: 'scan.pdf' });
+    expect(presentation.openedPdf.value!.blob.type).toBe('application/pdf');
+    expect(presentation.rows.value[0].pending).toBeNull();
+    expect(BroadcastChannel).not.toHaveBeenCalled();
+
+    presentation.closePdf();
+    expect(presentation.openedPdf.value).toBeNull();
+
+    await presentation.preview(key);
+    messageId.value = 2;
+    await nextTick();
+    expect(presentation.openedPdf.value).toBeNull();
+    scope.stop();
+  });
+});

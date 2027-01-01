@@ -75,6 +75,7 @@ import AttentionActionMenu from './AttentionActionMenu.vue';
 import MaximizeButton from './MaximizeButton.vue';
 import MessageAttachmentBar from './MessageAttachmentBar.vue';
 import MessageAttachmentPreviews from './MessageAttachmentPreviews.vue';
+import PdfViewerDialog from './PdfViewerDialog.vue';
 import MessageReaderAvatar from './MessageReaderAvatar.vue';
 import MessageTagChip from './MessageTagChip.vue';
 import MessageTagStack from './MessageTagStack.vue';
@@ -381,6 +382,8 @@ const attachmentParts = computed(() => (
 ));
 const {
   rows: attachmentRows,
+  openedPdf,
+  closePdf,
   preview: previewAttachment,
   download: downloadAttachment,
   retry: retryAttachment,
@@ -1308,6 +1311,13 @@ defineExpose({ focusReader: () => messageViewEl.value?.focus({ preventScroll: tr
         @preview="previewAttachment"
         @download="downloadAttachment"
         @retry="retryAttachment"
+      />
+      <PdfViewerDialog
+        v-if="openedPdf"
+        :key="openedPdf.name"
+        :blob="openedPdf.blob"
+        :name="openedPdf.name"
+        @close="closePdf"
       />
     </article>
   </section>
