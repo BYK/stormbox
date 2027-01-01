@@ -11,7 +11,7 @@ import { Mail, MailOpen, Paperclip, Star, Trash2 } from '@lucide/vue';
 import archiveIcon from '../assets/icons/tb-folder-archive.svg?raw';
 import type { JmapViewSort } from '../constants/states';
 import { SWIPE_ACTION_WIDTH, useMessageRowSwipe, type MessageSwipeAction, type MessageSwipeOptions } from '../composables/useMessageRowSwipe';
-import { useSenderAvatars } from '../composables/useSenderAvatars';
+import { useSenderAvatar } from '../composables/useSenderAvatars';
 import { baseThreadSubject } from '../utils/mail-threads';
 import { closeContainingDropdown } from '../utils/dropdown';
 import {
@@ -109,8 +109,6 @@ const emit = defineEmits<{
   (e: 'swipe-action', action: MessageSwipeAction, trigger: HTMLButtonElement | null): void;
 }>();
 
-const { senderAvatar, onAvatarError } = useSenderAvatars();
-
 const openButton = ref<HTMLButtonElement | null>(null);
 const inFlow = computed(() => props.start === undefined);
 const controlTabIndex = computed(() => inFlow.value ? undefined : -1);
@@ -124,7 +122,7 @@ const tagStackLabel = computed(() => (
   tags.value.length === 0 ? 'Tag' : `Tags: ${tags.value.map((tag) => tag.name).join(', ')}`
 ));
 const correspondent = computed(() => rowCorrespondent(props.message, props.showsRecipients));
-const avatar = computed(() => senderAvatar(correspondent.value));
+const { avatar, onAvatarError } = useSenderAvatar(() => correspondent.value);
 const label = computed(() => correspondentLabel(props.message, props.showsRecipients));
 const dateText = computed(() => fmtDate(rowTimestamp(props.message, props.sort)));
 const preview = computed(() => [props.context, props.message.preview].filter(Boolean).join(' · '));
@@ -279,7 +277,7 @@ const rowLabel = computed(() => [
             loading="lazy"
             decoding="async"
             referrerpolicy="no-referrer"
-            @error="onAvatarError(correspondent)"
+            @error="onAvatarError(avatar.imageUrl)"
           />
           <span>{{ avatar.initials }}</span>
         </div>
