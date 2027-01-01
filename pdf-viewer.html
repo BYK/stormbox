@@ -6,9 +6,14 @@
     <title>PDF attachment</title>
   </head>
   <body>
+    <header id="pdf-viewer-toolbar" hidden>
+      <h1 id="pdf-viewer-name"></h1>
+      <a id="pdf-viewer-download">Download</a>
+    </header>
     <main>
       <p id="pdf-viewer-status" role="status">Opening PDF…</p>
       <iframe id="pdf-viewer-frame" title="PDF attachment" hidden></iframe>
+      <div id="pdf-viewer-pages" hidden></div>
     </main>
     <script type="module" src="/src/pdf-viewer.ts"></script>
   </body>
