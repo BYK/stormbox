@@ -191,7 +191,7 @@ const rowLabel = computed(() => [
           loading="lazy"
           decoding="async"
           referrerpolicy="no-referrer"
-          @error="onAvatarError(correspondent)"
+          @error="onAvatarError(avatar.imageUrl)"
         />
         <span>{{ avatar.initials }}</span>
       </div>

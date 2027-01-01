@@ -117,6 +117,10 @@ malformed data never become image sources; the shared initials and
 color avatar is used instead. Stalwart v0.15.4 does not support
 ContactCard media `blobId`, so new photos remain bounded data URIs.
 
+Message list rows apply the same rules to the photo of the contact that
+has the correspondent's address. Without a renderable photo they use the
+domain icon, then initials.
+
 ## Audit (2026-08-30)
 
 The reading-pane iframe is the only surface that consumes a full

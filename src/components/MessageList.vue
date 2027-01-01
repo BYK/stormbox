@@ -7,6 +7,7 @@ import {
   Circle, Plus, RefreshCw, Star, X,
 } from '@lucide/vue';
 
+import { useContactsStore } from '../stores/contacts-store';
 import { useMailStore } from '../stores/mail-store';
 import { useBulkActionItems } from '../composables/useBulkActionItems';
 import { useListSelection } from '../composables/useListSelection';
@@ -38,6 +39,7 @@ import TagPickerDropdown from './TagPickerDropdown.vue';
 import TagPickerPopover, { type PopoverAnchor } from './TagPickerPopover.vue';
 
 const mailStore = useMailStore();
+const contactsStore = useContactsStore();
 
 /**
  * One message list column. The primary column follows the folder the
@@ -85,9 +87,9 @@ const emit = defineEmits<{
   'open': [messageId: number];
 }>();
 
-// Failed avatar domains are remembered for this list's lifetime and
+// Failed avatar images are remembered for this list's lifetime and
 // shared by its rows; a remount (mail → contacts → mail) retries them.
-provideSenderAvatars();
+provideSenderAvatars(() => contactsStore.contacts);
 
 const folderId = computed<number | null>(() => (
   props.folderId === undefined ? mailStore.currentFolderId : props.folderId
