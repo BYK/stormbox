@@ -10,9 +10,10 @@ function setup() {
   const shell = new Response('saved inbox shell');
   const fetch = vi.fn<typeof globalThis.fetch>();
   const match = vi.fn().mockResolvedValue(shell);
+  const put = vi.fn<(url: string, response: Response) => Promise<void>>().mockResolvedValue();
   runInNewContext(worker, {
-    URL, Response, fetch, importScripts() {},
-    caches: { open: async () => ({ match }) },
+    URL, Request, Response, TypeError, fetch, importScripts() {},
+    caches: { open: async () => ({ match, put }) },
     self: {
       registration: { scope: origin },
       stormboxPrecache: { version: 'test', files: ['index.html'], optionalFiles: [] },
@@ -28,7 +29,12 @@ function setup() {
     });
     return result;
   }
-  return { shell, fetch, match, navigate };
+  function install() {
+    let result: Promise<void> | undefined;
+    listeners.get('install')?.({ waitUntil: (work: Promise<void>) => { result = work; } });
+    return result;
+  }
+  return { shell, fetch, match, put, navigate, install };
 }
 
 describe('installed Stormbox navigation', () => {
@@ -46,5 +52,25 @@ describe('installed Stormbox navigation', () => {
     fetch.mockRejectedValue(new Error('offline'));
     await expect(navigate('/', 'reload')).resolves.toBe(shell);
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('saves a redirected shell as a plain response, which a navigation accepts', async () => {
+    const { fetch, put, install } = setup();
+    const redirected = new Response('inbox shell', { headers: { 'content-type': 'text/html' } });
+    Object.defineProperty(redirected, 'redirected', { value: true });
+    fetch.mockResolvedValue(redirected);
+    await install();
+    const [url, saved] = put.mock.calls[0];
+    expect(url).toBe(`${origin}index.html`);
+    expect(saved.redirected).toBe(false);
+    expect(saved.headers.get('content-type')).toBe('text/html');
+    await expect(saved.text()).resolves.toBe('inbox shell');
+  });
+
+  it('does not install with a missing file', async () => {
+    const { fetch, put, install } = setup();
+    fetch.mockResolvedValue(new Response('', { status: 404 }));
+    await expect(install()).rejects.toThrow('404');
+    expect(put).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,13 @@
+.pdf-page {
+  box-sizing: border-box;
+  width: min(100% - 16px, 1000px);
+  margin: 8px auto;
+  background: #fff;
+  color: #1f2023;
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

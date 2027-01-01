@@ -3,14 +3,12 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { showPdfPages } = vi.hoisted(() => ({
-  showPdfPages: vi.fn<(container: HTMLElement, blob: Blob) => Promise<void>>(),
+  showPdfPages: vi.fn<(container: HTMLElement, blob: Blob) => Promise<() => void>>(),
 }));
 vi.mock('../../src/pdf-pages', () => ({ showPdfPages }));
 
 const html = readFileSync('pdf-viewer.html', 'utf8');
 const TOKEN = '5b7d3c1e-0000-4000-8000-000000000001';
-const DESKTOP = 'Mozilla/5.0 (X11; Linux x86_64) Chrome/150.0.0.0 Safari/537.36';
-const ANDROID = 'Mozilla/5.0 (Linux; Android 16; K) Chrome/150.0.0.0 Mobile Safari/537.36';
 
 class FakeChannel {
   static last: FakeChannel;
@@ -22,8 +20,8 @@ class FakeChannel {
 
 const element = <T extends HTMLElement>(id: string) => document.querySelector<T>(`#pdf-viewer-${id}`)!;
 
-async function open({ pdfViewerEnabled, userAgent }: { pdfViewerEnabled: boolean; userAgent: string }) {
-  vi.stubGlobal('navigator', { pdfViewerEnabled, userAgent });
+async function open(pdfViewerEnabled: boolean) {
+  vi.stubGlobal('navigator', { pdfViewerEnabled });
   const blob = new Blob(['%PDF-'], { type: 'application/pdf' });
   await import('../../src/pdf-viewer');
   FakeChannel.last.onmessage!({ data: { type: 'pdf', blob, name: 'invoice.pdf' } });
@@ -32,7 +30,7 @@ async function open({ pdfViewerEnabled, userAgent }: { pdfViewerEnabled: boolean
 
 beforeEach(() => {
   vi.resetModules();
-  showPdfPages.mockReset().mockResolvedValue();
+  showPdfPages.mockReset().mockResolvedValue(() => {});
   document.documentElement.innerHTML = new DOMParser()
     .parseFromString(html, 'text/html').documentElement.innerHTML;
   window.location.hash = TOKEN;
@@ -44,18 +42,15 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('PDF viewer tab (AT-1.7)', () => {
   it('uses the browser PDF viewer where a page can embed one', async () => {
-    await open({ pdfViewerEnabled: true, userAgent: DESKTOP });
+    await open(true);
     expect(element<HTMLIFrameElement>('frame').src).toBe('about:blank#pdf');
     expect(element('frame').hidden).toBe(false);
     expect(element('toolbar').hidden).toBe(true);
     expect(showPdfPages).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['reports no PDF viewer', { pdfViewerEnabled: false, userAgent: DESKTOP }],
-    ['runs on Android', { pdfViewerEnabled: true, userAgent: ANDROID }],
-  ])('draws the pages and offers a download where the browser %s', async (_, browser) => {
-    const blob = await open(browser);
+  it('draws the pages and offers a download where the browser reports no PDF viewer', async () => {
+    const blob = await open(false);
     await vi.waitFor(() => expect(element('status').hidden).toBe(true));
     expect(showPdfPages).toHaveBeenCalledWith(element('pages'), blob);
     expect(element('pages').hidden).toBe(false);
@@ -70,7 +65,7 @@ describe('PDF viewer tab (AT-1.7)', () => {
     ['InvalidPDFException', /could not be displayed/u],
   ])('keeps the download when drawing fails with %s', async (name, message) => {
     showPdfPages.mockRejectedValue(Object.assign(new Error('failed'), { name }));
-    await open({ pdfViewerEnabled: false, userAgent: ANDROID });
+    await open(false);
     await vi.waitFor(() => expect(element('status').textContent).toMatch(message));
     expect(element('status').hidden).toBe(false);
     expect(element('pages').hidden).toBe(true);

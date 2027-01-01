@@ -89,9 +89,10 @@ to the UI.
 - PDF viewing opens a dedicated same-origin tab with no opener reference.
   The tab receives authenticated blob data over a one-use `BroadcastChannel`
   and embeds it in the browser's native PDF viewer.
-  Browsers that cannot embed a PDF, such as those on Android, get canvas
-  pages drawn by PDF.js in the same tab (`src/pdf-pages.ts`). Only page
-  canvases are rendered: no annotation layer, forms, or document scripts.
+  Browsers that cannot embed a PDF get canvas pages drawn by PDF.js in the
+  same tab (`src/pdf-pages.ts`). Android gets those pages in a dialog inside
+  the app. Only page canvases are rendered: no annotation layer, forms, or
+  document scripts.
 - SVG, HTML, XML, archives, executables, and other unsafe types are
   download-only.
 

@@ -10,10 +10,23 @@ const assets = new Set(files.map((path) => new URL(path, scope).href));
 const optionalAssets = new Set(optionalFiles.map((path) => new URL(path, scope).href));
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(
-    [...assets].map((url) => new Request(url, { cache: 'reload', credentials: 'omit' })),
-  )));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    await Promise.all([...assets].map(async (url) => {
+      const response = await fetch(new Request(url, { cache: 'reload', credentials: 'omit' }));
+      if (!response.ok) throw new TypeError(`Could not save ${url}: ${response.status}`);
+      await cache.put(url, withoutRedirect(response));
+    }));
+  })());
 });
+
+// Some hosts redirect /index.html to /. Browsers refuse a redirected response
+// as the answer to a navigation, so only its contents are saved.
+function withoutRedirect(response) {
+  if (!response.redirected) return response;
+  const { status, statusText, headers } = response;
+  return new Response(response.body, { status, statusText, headers });
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
