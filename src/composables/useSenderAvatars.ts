@@ -1,51 +1,80 @@
 import {
-  getCurrentInstance, inject, provide, ref, type InjectionKey,
+  computed, getCurrentInstance, inject, provide, ref, watch, type InjectionKey,
 } from 'vue';
 
 import { SENDER_AVATAR_PROXY_URL } from '../defines';
-import { senderAvatarFor, type SenderAvatar } from '../utils/sender-avatar';
+import { requestSenderPicture, senderPictureUrl, senderPicturesEnabled } from '../services/sender-pictures';
+import type { ContactListRow, ContactPhoto } from '../types';
+import { addressKey } from '../utils/address-key';
+import { renderableContactPhotoUri } from '../utils/contact-photo';
+import { extractEmail, senderAvatarFor, type SenderAvatar } from '../utils/sender-avatar';
 
-export interface SenderAvatars {
-  senderAvatar: (fromText: string | null | undefined) => SenderAvatar;
-  onAvatarError: (fromText: string | null | undefined) => void;
+interface FailedImages {
+  has: (url: string) => boolean;
+  add: (url: string) => void;
 }
 
-const SENDER_AVATARS: InjectionKey<SenderAvatars> = Symbol('sender-avatars');
+type ContactPhotoLookup = (email: string) => ContactPhoto | undefined;
+
+const FAILED_IMAGES: InjectionKey<FailedImages> = Symbol('failed-sender-images');
+const CONTACT_PHOTOS: InjectionKey<ContactPhotoLookup> = Symbol('contact-photos');
+
+function createFailedImages(): FailedImages {
+  const failed = ref<Set<string>>(new Set());
+  return {
+    has: (url) => failed.value.has(url),
+    add: (url) => {
+      if (url && !failed.value.has(url)) failed.value = new Set([...failed.value, url]);
+    },
+  };
+}
 
 /**
- * One failure memory: once a domain's avatar failed to load, no row
- * sharing this instance retries it. Owned by a list surface for its
- * lifetime, so a remounted list retries.
+ * Called by a list surface so its rows share one failure memory: an
+ * image that failed to load is not retried until the list remounts.
  */
-export function createSenderAvatars(): SenderAvatars {
-  const failedAvatarDomains = ref<Set<string>>(new Set());
+export function provideSenderAvatars(): void {
+  provide(FAILED_IMAGES, createFailedImages());
+}
 
-  function senderAvatar(fromText: string | null | undefined): SenderAvatar {
-    const avatar = senderAvatarFor(fromText, SENDER_AVATAR_PROXY_URL);
-    if (avatar.domain && failedAvatarDomains.value.has(avatar.domain)) {
-      return { ...avatar, imageUrl: '' };
+/** Called by the app root so every sender avatar can show a contact's photo. */
+export function provideContactPhotos(contacts: () => ContactListRow[]): void {
+  const photos = computed(() => {
+    const byAddress = new Map<string, ContactPhoto>();
+    for (const { email, emails, photo } of contacts()) {
+      if (!photo) continue;
+      for (const address of emails ?? [email]) {
+        const key = addressKey(address);
+        if (key && !byAddress.has(key)) byAddress.set(key, photo);
+      }
     }
-    return avatar;
-  }
-
-  function onAvatarError(fromText: string | null | undefined): void {
-    const { domain } = senderAvatarFor(fromText, SENDER_AVATAR_PROXY_URL);
-    if (!domain || failedAvatarDomains.value.has(domain)) return;
-    failedAvatarDomains.value = new Set([...failedAvatarDomains.value, domain]);
-  }
-
-  return { senderAvatar, onAvatarError };
+    return byAddress;
+  });
+  provide(CONTACT_PHOTOS, (email) => photos.value.get(addressKey(email)));
 }
 
-/** Called by a list surface so every row it renders shares one memory. */
-export function provideSenderAvatars(): SenderAvatars {
-  const avatars = createSenderAvatars();
-  provide(SENDER_AVATARS, avatars);
-  return avatars;
-}
+/**
+ * A sender's avatar: the contact's photo, then a published picture of the
+ * sender, then the domain icon, each falling back to the next and finally
+ * to initials. A sender with a contact photo is never looked up.
+ */
+export function useSenderAvatar(fromText: () => string | null | undefined) {
+  const injectable = getCurrentInstance() !== null;
+  const failed = (injectable ? inject(FAILED_IMAGES, null) : null) ?? createFailedImages();
+  const contactPhoto = injectable ? inject(CONTACT_PHOTOS, null) : null;
 
-/** Rows join the enclosing list's memory, or get their own when none. */
-export function useSenderAvatars(): SenderAvatars {
-  const provided = getCurrentInstance() ? inject(SENDER_AVATARS, null) : null;
-  return provided ?? createSenderAvatars();
+  const email = computed(() => extractEmail(fromText()));
+  const contactImage = computed(() => email.value ? renderableContactPhotoUri(contactPhoto?.(email.value)) : '');
+  const lookupEmail = computed(() => senderPicturesEnabled() && !contactImage.value ? email.value : '');
+  watch(lookupEmail, (address) => { if (address) requestSenderPicture(address); }, { immediate: true });
+
+  const avatar = computed<SenderAvatar>(() => {
+    const base = senderAvatarFor(fromText(), SENDER_AVATAR_PROXY_URL);
+    const picture = lookupEmail.value ? senderPictureUrl(lookupEmail.value) : '';
+    // The domain icon waits for the lookup so an avatar does not change twice.
+    const candidates = [contactImage.value, picture, picture === undefined ? '' : base.imageUrl];
+    return { ...base, imageUrl: candidates.find((url) => url && !failed.has(url)) ?? '' };
+  });
+
+  return { avatar, onAvatarError: failed.add };
 }

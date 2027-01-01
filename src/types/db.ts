@@ -279,6 +279,8 @@ export interface ContactListRow {
   addressbook_ids: number[];
   display_name: string | null;
   email: string | null;
+  /** Every address on the card, in card order. */
+  emails?: string[];
   photo?: ContactPhoto | null;
 }
 

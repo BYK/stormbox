@@ -88,7 +88,7 @@ const emit = defineEmits<{
   'open': [messageId: number];
 }>();
 
-// Failed avatar domains are remembered for this list's lifetime and
+// Failed avatar images are remembered for this list's lifetime and
 // shared by its rows; a remount (mail → contacts → mail) retries them.
 provideSenderAvatars();
 const { close: closeSwipe } = provideMessageRowSwipe();
