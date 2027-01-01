@@ -1,4 +1,5 @@
 import './pdf-viewer.css';
+import { pdfErrorMessage } from './utils/pdf-errors';
 
 const PDF_VIEWER_CHANNEL_PREFIX = 'stormbox-pdf-viewer:';
 const PDF_VIEWER_LOAD_TIMEOUT_MS = 30_000;
@@ -41,11 +42,7 @@ function showInBrowserViewer(url: string): void {
   frame.hidden = false;
 }
 
-/** Android browsers open PDFs only as downloads or whole tabs, never in a frame. */
-function needsPages(): boolean {
-  return navigator.pdfViewerEnabled === false || /\bAndroid\b/u.test(navigator.userAgent);
-}
-
+/** For browsers that cannot show a PDF inside a page. */
 async function showAsPages(blob: Blob, url: string, name: string): Promise<void> {
   nameLabel.textContent = name;
   downloadLink.href = url;
@@ -59,9 +56,7 @@ async function showAsPages(blob: Blob, url: string, name: string): Promise<void>
     status.hidden = true;
   } catch (error) {
     pages.hidden = true;
-    showError((error as Error)?.name === 'PasswordException'
-      ? 'This PDF is password protected. Download it to open it in another app.'
-      : 'This PDF could not be displayed. Download it to open it in another app.');
+    showError(pdfErrorMessage(error));
   }
 }
 
@@ -95,7 +90,7 @@ if (!token || !status || !frame || !pages || !toolbar || !nameLabel || !download
     channel.close();
     const url = URL.createObjectURL(message.blob);
     document.title = message.name || 'PDF attachment';
-    if (needsPages()) {
+    if (navigator.pdfViewerEnabled === false) {
       void showAsPages(message.blob, url, message.name || 'attachment.pdf');
     } else {
       showInBrowserViewer(url);

@@ -33,6 +33,35 @@ function rasterImageType(type: string | null | undefined): RasterImageType | nul
   return null;
 }
 
+/** Some senders label a PDF as a generic file, so those go by file name. */
+function isPdfPart(type: string | null | undefined, name: string | null | undefined): boolean {
+  const normalized = String(type ?? '').trim().toLowerCase();
+  if (normalized === 'application/pdf' || normalized === 'application/x-pdf') return true;
+  return (normalized === '' || normalized === 'application/octet-stream')
+    && /\.pdf$/iu.test(String(name ?? '').trim());
+}
+
+/**
+ * Android opens PDFs inside the app: its browsers cannot show one in a frame,
+ * and apps on the home screen cannot open a tab.
+ */
+export function opensPdfInApp(): boolean {
+  return /\bAndroid\b/u.test(globalThis.navigator?.userAgent ?? '');
+}
+
+/**
+ * The blob to hand to a download link. Firefox for Android opens a PDF in a
+ * new tab even when the link asks for a download, and a home screen app then
+ * shows about:blank. It saves files of any other type, and keeps their name.
+ */
+export function savableBlob(blob: Blob, name: string): Blob {
+  const userAgent = globalThis.navigator?.userAgent ?? '';
+  const firefoxAndroid = opensPdfInApp() && /\bFirefox\//u.test(userAgent);
+  return firefoxAndroid && isPdfPart(blob.type, name)
+    ? blob.slice(0, blob.size, 'application/x-pdf')
+    : blob;
+}
+
 export function attachmentPreviewKind(
   part: BodyAttachmentRow,
 ): AttachmentPreviewKind {
@@ -53,7 +82,7 @@ export function attachmentPreviewKind(
   if (String(part.mime_type ?? '').trim().toLowerCase() === 'text/plain') {
     return 'text-on-demand';
   }
-  if (String(part.mime_type ?? '').trim().toLowerCase() === 'application/pdf') {
+  if (isPdfPart(part.mime_type, part.name)) {
     return 'pdf-browser';
   }
   if (isTlsReportPart(part)) return 'tls-report-auto';

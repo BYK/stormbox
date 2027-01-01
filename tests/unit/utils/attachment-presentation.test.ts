@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   attachmentPreviewKind,
@@ -7,10 +7,42 @@ import {
   hasMatchingRasterSignature,
   MAX_RASTER_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
+  savableBlob,
   sanitizeAttachmentFilename,
   shouldSuppressResolvedCidPart,
 } from '../../../src/utils/attachment-presentation';
 import { attachmentPart as part } from '../_fixtures/rows';
+
+describe('PDF attachments', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['application/octet-stream', 'CS4910381733_20270101125704.pdf', 'pdf-browser'],
+    ['application/octet-stream', 'SCAN.PDF', 'pdf-browser'],
+    [null, 'scan.pdf', 'pdf-browser'],
+    ['application/x-pdf', 'scan', 'pdf-browser'],
+    ['application/octet-stream', 'scan.pdf.exe', 'download-only'],
+    ['application/zip', 'scan.pdf', 'download-only'],
+  ])('classifies %s named %s as %s', (mime_type, name, kind) => {
+    expect(attachmentPreviewKind(part({ mime_type, name }))).toBe(kind);
+  });
+
+  const FIREFOX_ANDROID = 'Mozilla/5.0 (Android 16; Mobile; rv:150.0) Gecko/150.0 Firefox/150.0';
+  const CHROME_ANDROID = 'Mozilla/5.0 (Linux; Android 16; K) Chrome/150.0.0.0 Mobile Safari/537.36';
+  const FIREFOX_DESKTOP = 'Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0';
+  it.each([
+    [FIREFOX_ANDROID, 'application/pdf', 'a.pdf', 'application/x-pdf'],
+    [FIREFOX_ANDROID, 'application/octet-stream', 'a.pdf', 'application/x-pdf'],
+    [FIREFOX_ANDROID, 'application/zip', 'a.zip', 'application/zip'],
+    [CHROME_ANDROID, 'application/pdf', 'a.pdf', 'application/pdf'],
+    [FIREFOX_DESKTOP, 'application/pdf', 'a.pdf', 'application/pdf'],
+  ])('in %s saves %s (%s) as %s', async (userAgent, type, name, saved) => {
+    vi.stubGlobal('navigator', { userAgent });
+    const blob = savableBlob(new Blob(['%PDF-'], { type }), name);
+    expect(blob.type).toBe(saved);
+    expect(await blob.text()).toBe('%PDF-');
+  });
+});
 
 describe('formatAttachmentSize', () => {
   it.each([
